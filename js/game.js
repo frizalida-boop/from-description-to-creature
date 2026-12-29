@@ -94,6 +94,7 @@ GP.buildScene = function () {
   if (this.scene) this.teardown();
   this.scene = new THREE.Scene();
   this.world = new G.World(this.scene, this.settings.quality);
+  if (G.WorldGfx) G.WorldGfx.init(this);
   this.fx = new G.FX(this);
   this.playerLight = new THREE.PointLight(0xffffff, 0, 10, 1.5);
   this.scene.add(this.playerLight);
@@ -731,6 +732,7 @@ GP.step = function (dt) {
   G.Life.update(this, dt);
   if (G.Meta) G.Meta.update(this, dt);
   this.world.update(dt, pl.pos.x, pl.pos.z);
+  if (G.WorldGfx && G.WorldGfx.game === this) G.WorldGfx.update(dt);
   this.updateCamera(dt);
   // под водой — синяя мгла
   if (this.camera.position.y < G.WATER_Y) { const deep = G.clamp((G.WATER_Y - this.camera.position.y) / 25, 0, 1); this.scene.fog.color.setRGB(0.03, 0.18 - deep * 0.1, 0.27 - deep * 0.12); this.scene.fog.density = 0.05 + deep * 0.03; }

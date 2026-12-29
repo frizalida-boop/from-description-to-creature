@@ -1,4 +1,7 @@
-﻿Texture maps in this folder are CC0 (public domain):
+Texture maps in this folder are CC0 (public domain):
 - scales_*: ambientCG Leather008 (https://ambientcg.com/view?id=Leather008)
 - membrane_*: ambientCG Leather037 (https://ambientcg.com/view?id=Leather037)
 - horn_normal: Poly Haven leather_white (https://polyhaven.com/a/leather_white)
+
+rock_diff.jpg: Poly Haven 'rock_face' (CC0) https://polyhaven.com/a/rock_face
+forest_ground_diff.jpg: Poly Haven 'forrest_ground_01' (CC0) https://polyhaven.com/a/forrest_ground_01
