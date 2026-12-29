@@ -119,7 +119,7 @@ def main():
         if bad:
             sys.exit('Not a free model right now: ' + ', '.join(bad))
         models = a.only
-    n = len(a.lens) or a.models
+    n = len(a.lens) or (len(a.only) if a.only else a.models)
     if not models:
         sys.exit('No free models are listed right now.')
     jobs = [(models[i % len(models)], (a.lens[i] if a.lens else None)) for i in range(n)]
@@ -137,7 +137,7 @@ def main():
             print('  skipped %s (%s)' % (model, res[1])); return
         with open(os.path.join(run, name + '.md'), 'w', encoding='utf-8') as f:
             f.write('# %s\n\nLens: %s\n\n%s\n' % (model, lens or '-', res))
-        print('  saved %s' % name)
+        print('  HTTP 200, saved %s' % os.path.join(run, name + '.md'))
 
     print('Running %d request(s) on free models; answers in %s' % (len(jobs), run))
     with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
