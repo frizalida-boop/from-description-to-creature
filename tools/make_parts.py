@@ -461,23 +461,33 @@ def feathered(p, span=0.9, sec=9, prim_n=8, plen=1.0, pwid=1.0, fan=0.15, emarg_
         pts = [sh, el, wr, tp]; seg = min(2, int(t * 3)); u = t * 3 - seg
         a, b = pts[seg], pts[seg + 1]
         return tuple(a[i] + (b[i] - a[i]) * u for i in range(3))
+    # dense plumage: twice the flight feathers, wider so they overlap, plus tertials, a third covert row and underwing coverts
+    sec = sec * 2; prim_n = int(prim_n * 1.6); pwid = pwid * 1.35
+    # tertials: long inner feathers by the body that close the gap between wing and back
+    for i in range(6):
+        u = i / 5; q = along(0.02 + u * 0.08)
+        feather('tertial', (q[0] - 0.02, q[2] - 0.01), -0.12 + u * 0.12, 0.3 * k * slen, 0.06 * k * pwid, pmat, p, q[1] - 0.002 * i)
     # secondaries: forearm, pointing back
     for i in range(sec):
         t = i / (sec - 1) * 0.62; q = along(t)
-        feather('secondary', (q[0], q[2] - 0.01), 0.04 + t * 0.3, 0.36 * k * slen * (1 - 0.1 * t), 0.062 * k * pwid, pmat, p, q[1] - 0.004 * i)
+        feather('secondary', (q[0], q[2] - 0.01), 0.04 + t * 0.3, 0.36 * k * slen * (1 - 0.1 * t), 0.062 * k * pwid, pmat, p, q[1] - 0.002 * i)
     # primaries: hand, fanning outward and getting longer, notched tips
     for i in range(prim_n):
         u = i / (prim_n - 1); t = 0.62 + u * 0.36; q = along(t)
-        feather('primary', (q[0], q[2] - 0.01), 0.3 + u * 7 * fan, (0.36 + 0.2 * u) * k * plen, 0.05 * k * pwid, pmat, p, q[1] - 0.03 - 0.004 * i, emarg=emarg if i >= emarg_from else 0.0)
+        feather('primary', (q[0], q[2] - 0.01), 0.3 + u * 7 * fan, (0.36 + 0.2 * u) * k * plen, 0.05 * k * pwid, pmat, p, q[1] - 0.03 - 0.0025 * i, emarg=emarg if u >= emarg_from / 8 else 0.0)
     # marginal coverts along the leading edge
-    for i in range(14):
-        t = i / 13 * 0.9; q = along(t)
+    for i in range(22):
+        t = i / 21 * 0.9; q = along(t)
         feather('marginal', (q[0], q[2] + 0.03), 0.12 + t * 0.4, 0.12 * k, 0.04 * k, 'primary', p, q[1] + 0.03)
     # greater and lesser coverts on top (body colour)
-    for row, (Lk, wk, dy) in enumerate([(0.42, 1.0, 0.012), (0.24, 0.9, 0.022)]):
-        for i in range(12):
-            t = i / 11 * 0.95; q = along(t)
+    for row, (Lk, wk, dy) in enumerate([(0.55, 1.3, 0.01), (0.38, 1.25, 0.017), (0.22, 1.15, 0.024)]):
+        for i in range(22):
+            t = i / 21 * 0.95; q = along(t)
             feather('covert', (q[0], q[2] + 0.01), 0.1 + t * 0.5, 0.3 * k * Lk, 0.05 * k * wk, 'primary', p, q[1] + dy)
+    # underwing coverts: seen from below the wing is feathered too, not bare shafts
+    for i in range(18):
+        t = i / 17 * 0.9; q = along(t)
+        feather('undercovert', (q[0], q[2] + 0.01), 0.1 + t * 0.5, 0.3 * k * 0.5, 0.065 * k, pmat, p, q[1] - 0.045)
     feather('alula', (wr[0], wr[2] + 0.02), 1.2, 0.1 * k, 0.025 * k, 'primary', p, wr[1] + 0.02)
 wings('feathered', 'sky', 'bird,owl,phoenix,unicorn,gnome', feathered)
 
@@ -665,13 +675,14 @@ def vfeather(name, by, phi, L, w, mat, p, x=0.0):
     ob = flat(name, side_a + side_b, featmat(mat), p, thick=0.007, axis='yz', z=x)
     feather_uv(ob, G(x, by, 0), G(0, dy, dz), G(0, ny, nz), L, w, prof)
 def armfeather(p):
-    for i in range(11):                      # flight feathers: short and backward at the shoulder, long and downward at the hand
-        u = i / 10
+    for i in range(20):                      # flight feathers: short and backward at the shoulder, long and downward at the hand
+        u = i / 19
         hand = max(0.0, (u - 0.55) / 0.45)    # eagle hand: long separate primaries, narrower so they show gaps like fingers
-        vfeather('remex', -0.04 - u * 0.86, 0.12 + u * 0.95 + 0.1 * hand, 0.34 + 0.3 * u + 0.22 * hand, 0.056 - 0.02 * hand, 'secondary', p, x=-0.012 - 0.002 * i)
-    for i in range(10):                      # coverts over the feather bases, body colour
-        u = i / 9
-        vfeather('covert', -0.03 - u * 0.8, 0.2 + u * 0.8, 0.16 + 0.06 * u, 0.045, 'primary', p, x=0.004)
+        vfeather('remex', -0.04 - u * 0.86, 0.12 + u * 0.95 + 0.1 * hand, 0.34 + 0.3 * u + 0.22 * hand, 0.075 - 0.025 * hand, 'secondary', p, x=-0.012 - 0.0012 * i)
+    for row, (Lk, xo) in enumerate([(1.0, 0.004), (0.6, 0.01)]):   # two rows of coverts over the feather bases, body colour
+        for i in range(18):
+            u = i / 17
+            vfeather('covert', -0.03 - u * 0.82, 0.2 + u * 0.8, (0.2 + 0.07 * u) * Lk, 0.06, 'primary', p, x=xo)
 def armweb(p):
     edge = [(0, -0.92, 0.0), (0, -1.05, -0.12), (0, -0.92, -0.32), (0, -0.82, -0.5), (0, -0.62, -0.56), (0, -0.42, -0.62), (0, -0.2, -0.58), (0, 0.0, -0.46)]
     panel('membrane', [(0, 0.0, 0.0), (0, -0.45, 0.01)] + edge, 'secondary_membrane', p, thick=0.008, side=True)

@@ -224,7 +224,7 @@ G.featherCard = function () {
   const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), hgt = new Float32Array(W * H);
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const rag = []; for (let i = 0; i < 160; i++) rag.push(rnd());             // неровность края по бородкам
-  const splits = []; for (let i = 0; i < 6; i++) splits.push([rnd() * 0.75 + 0.15, rnd() < 0.5 ? -1 : 1, 0.012 + rnd() * 0.02]);
+  const splits = []; for (let i = 0; i < 2; i++) splits.push([rnd() * 0.75 + 0.15, rnd() < 0.5 ? -1 : 1, 0.012 + rnd() * 0.02]);
   for (let y = 0; y < H; y++) {
     const v = 1 - y / H;                                                      // строка 0 картинки — кончик пера
     for (let x = 0; x < W; x++) {
@@ -234,7 +234,7 @@ G.featherCard = function () {
       const groove = 0.5 + 0.5 * Math.cos(bf * Math.PI * 2);
       const shaft = Math.max(0, 1 - Math.abs(a) * W / (2.2 - 1.6 * v));
       let alpha = 1;
-      const edge = 0.9 + 0.1 * rag[(bi + (side > 0 ? 80 : 0)) & 159] - (v > 0.9 ? (v - 0.9) * 2.5 : 0);
+      const edge = 0.95 + 0.05 * rag[(bi + (side > 0 ? 80 : 0)) & 159] - (v > 0.9 ? (v - 0.9) * 2.5 : 0);
       if (s > edge) alpha = 0;
       for (const [sv, ss, sw] of splits) if (ss === side && s > 0.35 && Math.abs(barbPos - sv) < sw * s) alpha = 0; // разошедшиеся бородки
       if (v < 0.08) alpha *= s < 0.5 + v * 6 ? 1 : 0;                          // пух у основания уже
