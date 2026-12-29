@@ -618,7 +618,7 @@ G.WING_JOINTS = {
   eagle: { kind: 'bird', span: 1.25, freq: 0.8 }, hawk: { kind: 'bird', span: 1.0 }, owl: { kind: 'bird', span: 0.95, freq: 0.85 }, swallow: { kind: 'bird', span: 0.95, freq: 1.3 },
   hummingbird: { kind: 'bird', span: 0.55, freq: 7 }, peacock: { kind: 'bird', span: 1.0 }, phoenix: { kind: 'bird', span: 1.15 },
   pterosaur: { kind: 'membrane', span: 1.3, freq: 0.8, n: 1, a0: 1.5 }, flyingfox: { kind: 'membrane', span: 0.95, n: 5, a0: 1.8, sp: 1.35 }, wyvern: { kind: 'membrane', span: 1.3, sp: 1.1 },
-  fourwing: { kind: 'membrane', span: 1.1 }, bone: { kind: 'membrane', span: 1.1, n: 5 }, ghost: { kind: 'membrane', span: 1.1, freq: 0.8 },
+  fourwing: { kind: 'membrane', span: 1.1 }, moonwing: { kind: 'membrane', span: 1.2, a0: 1.62, sp: 1.3 }, bone: { kind: 'membrane', span: 1.1, n: 5 }, ghost: { kind: 'membrane', span: 1.1, freq: 0.8 },
 };
 // Крылья насекомых: жужжат в полёте и лежат на спине в покое.
 G.INSECT_WINGS = { gossamer: 1, dragonfly: 1, butterfly: 1, bee: 1, moth: 1, beetle: 1, fly: 1, lacewing: 1, crystal: 1 };
@@ -628,7 +628,7 @@ G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Новые ноги без своей ступни: какая ступня у них по умолчанию.
 // Лазать по скалам умеют существа с когтями-крючьями (и насекомые).
 G.canClimb = function (c) { const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
-G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws' };
+G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
 G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };
 G.updateArmFlank = function (w) {

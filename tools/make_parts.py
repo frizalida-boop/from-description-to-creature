@@ -986,6 +986,40 @@ def crescent_tail(p):
         panel('fin', [(0, -0.02, -1.0), (s * 0.16, -0.03, -1.12), (s * 0.05, -0.02, -1.15)], 'secondary', p, thick=0.006)
 tail('crescent', 'night,stealth,agile', '', 'quadruped', crescent_tail)
 
+# ---- moon blade set: its own wings, legs and feet
+def moonwing(p):
+    membrane(p, span=1.2, finger=4, a0=1.62, spread=1.3, flen=0.66)
+    sh, wr = (0.05, 0.0, 0.0), (0.6, 0.15, 0.07)
+    # a curved blade spur on the wrist, pointing back
+    panel('spur', [(wr[0] - 0.02, wr[1] + 0.02, wr[2]), (wr[0] + 0.04, wr[1] + 0.05, wr[2] - 0.05), (wr[0] + 0.03, wr[1] + 0.03, wr[2] - 0.2), (wr[0] + 0.0, wr[1] + 0.02, wr[2] - 0.05)], 'horn', p, thick=0.01)
+    # stripe markings along the leading edge in the second colour
+    for k in range(4):
+        u = 0.15 + 0.2 * k
+        x, y, z = sh[0] + (wr[0] - sh[0]) * u, sh[1] + (wr[1] - sh[1]) * u + 0.02, sh[2] + (wr[2] - sh[2]) * u
+        panel('mark', [(x - 0.03, y + 0.005, z + 0.015), (x + 0.03, y + 0.005, z + 0.015), (x + 0.015, y, z - 0.08), (x - 0.045, y, z - 0.08)], 'secondary', p, thick=0.004)
+wings('moonwing', 'night,stealth,sky', '', moonwing)
+
+def moonleg_x(p):
+    prim('thigh', 'sphere', (0, -0.12, 0.02), (0.11, 0.17, 0.12), 'primary', p, seg=12)
+    prim('calf', 'sphere', (0, -0.52, -0.02), (0.06, 0.09, 0.065), 'primary', p, seg=10)
+    prim('spur', 'cone', (0, -0.62, -0.08), (0.016, 0.06, 0.016), 'horn', p, rot=(-2.0, 0, 0), seg=6)
+    for y in (-0.22, -0.36):
+        panel('mark', [(-0.1, y, 0.06), (0.1, y, 0.06), (0.09, y - 0.03, 0.1), (-0.09, y - 0.03, 0.1)], 'secondary', p, thick=0.004)
+mleg('moonleg', 'night,stealth,agile,predator', 'quadruped',
+     [(0, 0.06, 0, (0.14, 0.16)), (0, -0.14, 0.04, (0.13, 0.14)), (0, -0.36, 0.08, (0.08, 0.085)), (0, -0.48, 0.04, (0.065, 0.07)),
+      (0, -0.66, -0.04, 0.05), (0, -0.84, -0.03, 0.045), (0, -0.95, 0.02, 0.05)], moonleg_x, foot=(0, -0.97, 0.03))
+
+def moonfoot(p):
+    # wide gripping foot: three thick toes forward, one back, short dark claws
+    prim('sole', 'sphere', (0, -0.012, 0.03), (0.085, 0.035, 0.08), 'primary', p, seg=12)
+    for dx in (-0.05, 0.0, 0.05):
+        z = 0.11 - abs(dx) * 0.4
+        chain('toe', [(dx * 0.6, -0.01, 0.04, 0.032), (dx, -0.018, z, 0.026), (dx * 1.05, -0.024, z + 0.03, 0.02)], 'primary', p, levels=1)
+        prim('claw', 'cone', (dx * 1.05, -0.03, z + 0.055), (0.012, 0.035, 0.012), 'dark', p, rot=(1.9, 0, 0), seg=6)
+    chain('toe', [(0, -0.01, -0.02, 0.022), (0, -0.02, -0.07, 0.016)], 'primary', p, levels=1)
+    prim('claw', 'cone', (0, -0.028, -0.095), (0.01, 0.03, 0.01), 'dark', p, rot=(-1.9, 0, 0), seg=6)
+foot('moonfoot', 'night,stealth', moonfoot)
+
 # manes at the neck socket (ring around the neck)
 def mane(pid, tags, build):
     p = part('mane', pid, tags, ''); build(p); return p
