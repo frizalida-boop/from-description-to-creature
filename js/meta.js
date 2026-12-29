@@ -143,6 +143,7 @@ G.Meta = {
     if (c.injury && c.injury.type === 'leg') k *= 0.62;
     if (c.isPlayer && this.has('p3')) k *= 1.1;
     if (c.wild && c.wild.role === 'scout') k *= 1.15;
+    if (c.isPlayer && c.wingsFolded && c.onGround && G.hasWings(c)) k *= 1.08;
     return k;
   },
   cdMul(c) { return c.isPlayer && this.has('p4') ? 0.8 : 1; },
@@ -179,7 +180,8 @@ G.Meta = {
   // Насколько хорошо дикие видят игрока в эту погоду.
   detectMul() {
     const W = G.game && G.game.world; if (!W) return 1;
-    return { fog: 0.6, storm: 0.8, snow: 0.85, rain: 0.9 }[W.weatherHere] || 1;
+    const pl = G.game.player, quiet = pl && pl.wingsFolded && G.hasWings(pl) ? 0.8 : 1;
+    return ({ fog: 0.6, storm: 0.8, snow: 0.85, rain: 0.9 }[W.weatherHere] || 1) * quiet;
   },
   canFly(c) { return !(c.injury && c.injury.type === 'wing'); },
 
@@ -762,7 +764,22 @@ G.Meta = {
     if (I.pressed('call')) this.doCall(game);
     if (I.pressed('roar')) this.doRoar(game);
     if (I.pressed('mark')) this.doMark(game);
+    this.wingKey(game);
     return false;
+  },
+  // Z: коротко — сложить или раскрыть крылья, удерживать — потянуться.
+  wingKey(game) {
+    const pl = game.player, I = G.Input;
+    if (!pl || !G.hasWings(pl)) return;
+    const down = I.isDown('wings'), now = performance.now();
+    if (down && !pl._zDown) pl._zT0 = now;
+    pl.wingStretch = down && now - (pl._zT0 || now) > 350 && pl.onGround;
+    if (!down && pl._zDown && now - (pl._zT0 || now) <= 350) {
+      pl.wingsFolded = !pl.wingsFolded;
+      const ws = G.wingState(pl.rig); if (G.Audio.wing) G.Audio.wing(ws && ws.kind || 'bird', 0.6, pl.p.size);
+      game.ui.toast(pl.wingsFolded ? '🪶 Крылья сложены: быстрее и тише на земле' : '🪶 Крылья раскрыты: прыжки дальше, можно планировать вниз', 'info', 1.6);
+    }
+    pl._zDown = down;
   },
 
   // ---------- HUD ----------

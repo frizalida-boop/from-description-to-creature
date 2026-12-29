@@ -219,7 +219,10 @@ C.useAbility = function (id) {
     }
     case 'fly':
       this.buff.fly = this.isPlayer ? P.dur : 6 + this.wild.r() * 9;
-      this.vel.y = 8; this.onGround = false; this.diveT = 0; this.takeoffT = 0.8; G.wingDust(this, 16);
+      this.diveT = 0;
+      // сложенные крылья сначала раскрываются, потом взлёт
+      if (this.isPlayer && this.wingsFolded) { this.wingsFolded = false; this.unfoldT = 0.45; }
+      else { this.vel.y = 8; this.onGround = false; this.takeoffT = 0.8; G.wingDust(this, 16); }
       fx.burst(this.pos.clone(), a.color, 16, 4); fx.ring(this.pos, a.color, 3);
       if (this.isPlayer && !this.game.flyHint) { this.game.flyHint = true; this.game.ui.toast('Полёт: ' + G.keyName(G.Input.bindings.jump) + ' — выше, ' + G.keyName(G.Input.bindings.sneak) + ' — ниже, ' + G.keyName(G.Input.bindings.sprint) + ' — быстрее (тратит выносливость), атака — пикирование. Нажми способность ещё раз, чтобы приземлиться.', 'info', 6); }
       break;
@@ -400,7 +403,12 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     if (this.pos.y > Math.max(ground + 40, 90)) vy = Math.min(vy, 0);
     if (this.diveT > 0) this.diveT -= dt;
     else this.vel.y = G.damp(this.vel.y, vy + Math.sin(this.anim.time * 2.4) * 0.35, 3, dt);
-  } else this.vel.y -= 22 * dt;
+  } else {
+    this.vel.y -= 22 * dt;
+    // раскрытые крылья: планирование вниз вместо падения
+    if (this.isPlayer && !this.wingsFolded && this.vel.y < -3.5 && !this.heldBy && G.hasWings(this) && G.Life.canFly(this) && (!G.Meta || G.Meta.canFly(this))) this.vel.y = G.damp(this.vel.y, -3.5, 6, dt);
+  }
+  if (this.unfoldT > 0) { this.unfoldT -= dt; if (this.unfoldT <= 0 && this.buff.fly > 0) { this.vel.y = 8; this.onGround = false; this.takeoffT = 0.8; G.wingDust(this, 16); } }
   const wasAir = !this.onGround, vyBefore = this.vel.y;
   this.pos.addScaledVector(this.vel, dt);
   if (diving && this.pos.y > top) { this.pos.y = top; this.vel.y = Math.min(0, this.vel.y); }
@@ -474,6 +482,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0,
     happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
+    mood: this.status.fear > 0 || (W && W.state === 'flee') ? 'scared' : alert ? 'angry' : 'calm',
+    spread: this.isPlayer && !this.wingsFolded, wingStretch: this.isPlayer && this.wingStretch,
     wingHurt: this.injury && this.injury.type === 'wing', sprint: this.sprintWant && !this.exhausted && this.stam > 0,
   }, dt);
   G.wingFx(this);

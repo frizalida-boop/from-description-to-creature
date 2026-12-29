@@ -542,7 +542,7 @@ GP.updatePlayer = function (dt) {
   let mul = pl.crouch ? 0.45 : 1;
   if (pl.scared) mul *= 0.85;
   if (I.pressed('jump') && !pl.heldBy && !pl.grip) {
-    if (pl.onGround) { pl.vel.y = 7.5 + (pl.p.axes.playfulness > 0.4 ? 1 : 0); pl.onGround = false; G.Audio.play('jump'); }
+    if (pl.onGround) { pl.vel.y = 7.5 + (pl.p.axes.playfulness > 0.4 ? 1 : 0) + (!pl.wingsFolded && G.hasWings(pl) ? 1.6 : 0); pl.onGround = false; G.Audio.play('jump'); }
   }
   pl.sprintWant = I.isDown('sprint') && !pl.crouch;
   if (pl.buff.fly > 0) { dir.y = (I.isDown('jump') ? 1 : 0) - (I.isDown('sneak') ? 1 : 0); pl.crouch = false; mul = 1; }

@@ -396,9 +396,12 @@ G.animateRig = function (rig, s, dt) {
   // Уши: застенчивые прижаты, любопытные торчат
   for (const e of rig.ears) {
     if (e.userData.type === 'floppy') continue;
-    const back = s.pose === 'shy' ? -0.9 : s.pose === 'angry' ? -0.6 : (a.curiosity > 0.4 ? 0.15 : 0);
+    const back = s.mood === 'scared' ? -1.0 : s.mood === 'angry' ? -0.7 : s.pose === 'shy' ? -0.9 : s.pose === 'angry' ? -0.6 : (a.curiosity > 0.4 ? 0.15 : 0);
     e.rotation.x = G.damp(e.rotation.x, back + Math.sin(t * 3 + e.userData.side) * 0.05, 6, dt);
   }
+  // Гребень, рога и грива поднимаются в гневе и прижимаются от страха
+  const crest = s.mood === 'angry' ? -0.28 : s.mood === 'scared' ? 0.22 : 0;
+  (rig.hornJ || []).concat(rig.maneJ || [], rig.backJ || []).forEach(o => { o.rotation.x = G.damp(o.rotation.x, crest, 5, dt); });
   // Хвост
   for (const tg of rig.tails) {
     const wag = 0.15 + Math.max(0, a.playfulness) * 0.35 + (s.happy ? 0.35 : 0);

@@ -22,6 +22,10 @@ G.PART_NAMES = {
   club: 'булава', scorpion: 'жало', feather: 'перья', double: 'два хвоста', webbed: 'с перепонками', talon: 'с когтями хищника', shaggy: 'лохматые', spiked: 'с шипами', stilt: 'длинные тонкие', clawfoot: 'когтистые лапы',
   equine: 'конская', crocodilian: 'крокодилья', porcine: 'кабанья', raptor: 'орлиная', duck: 'утиная', trunk: 'с хоботом', shark: 'акулья', bug_eyed: 'большеглазая', goblin: 'гоблинская', pug: 'курносая',
   lion: 'львиная', crest: 'гребень', ruff: 'воротник из перьев', sabre: 'саблезубые', tusks: 'бивни', mandibles: 'жвалы', spikes: 'шипы', sail: 'парус', plates: 'пластины', quills: 'иглы',
+  eagle: 'орлиные', hawk: 'ястребиные', owl: 'совиные', swallow: 'ласточкины', hummingbird: 'колибри', peacock: 'павлиньи', phoenix: 'огненные перья',
+  pterosaur: 'птерозавра', flyingfox: 'летучей лисицы', wyvern: 'виверны', glider: 'перепонка белки-летяги', fourwing: 'четыре крыла', bone: 'костяные', ghost: 'призрачные',
+  bee: 'пчелиные', moth: 'мотылька', fly: 'мушиные', lacewing: 'златоглазки', crystal: 'кристальные',
+  leonine: 'львиная', basilisk: 'василиск', griffin: 'грифон', kirin: 'цилинь', frilled: 'с воротником', crested: 'с гребнем', horncrown: 'корона рогов', multieye: 'многоглазая',
   // ноги, руки
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
 };
@@ -51,6 +55,9 @@ G.Builder = {
     h += '<label class="cols">Цвета<span><input id="b-c0" type="color" value="#c0702a" title="Основной"><input id="b-c1" type="color" value="#f2d0a0" title="Второй"><input id="b-c2" type="color" value="#3a2418" title="Узор"></span></label>';
     h += '<label>Походка<select id="b-move">' + Object.keys(G.MOVE_STYLE_NAMES).map(k => '<option value="' + k + '">' + G.MOVE_STYLE_NAMES[k] + '</option>').join('') + '</select></label>';
     h += '<label>Размер<input id="b-size" type="range" min="0.6" max="2" step="0.05" value="1"></label>';
+    h += '<label>Морда<input id="b-snout" type="range" min="0.6" max="1.7" step="0.05" value="1" title="короче / длиннее"></label>';
+    h += '<label>Челюсть<input id="b-jaw" type="range" min="0.6" max="1.8" step="0.05" value="1" title="меньше / больше"></label>';
+    h += '<label>Глаза<input id="b-eyes" type="range" min="0.6" max="2" step="0.05" value="1" title="меньше / больше"></label>';
     h += '</div><h4>Где части тела</h4><div class="build-place"><div class="pl-row note"><span></span><span>назад ↔ вперёд</span><span>вниз ↔ вверх</span><span>размер</span></div>';
     for (const [k, name] of this.PLACE) {
       h += '<div class="pl-row" data-k="' + k + '"><span>' + name + '</span>' + (k === 'legs' ? '<span></span><span></span>' : '');
@@ -88,7 +95,7 @@ G.Builder = {
     for (const [slot] of this.SLOTS) parts[slot] = v('b-' + slot) || null;
     const place = {};
     document.querySelectorAll('#build-box .pl-row').forEach(r => { const o = {}; r.querySelectorAll('input').forEach(i => { o[i.dataset.a] = +i.value; }); place[r.dataset.k] = o; });
-    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size'), move: v('b-move') };
+    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size'), move: v('b-move'), face: { snout: +v('b-snout'), jaw: +v('b-jaw'), eyes: +v('b-eyes') } };
   },
   // Переносит выбор конструктора в паспорт (характер, статы и способности — из описания).
   apply(base) {
@@ -99,12 +106,13 @@ G.Builder = {
     p.parts3d = s.parts;
     if (s.parts.horns && p.parts.horns === 'none') p.parts.horns = 'two';
     p.parts = Object.assign({}, p.parts, {
-      wings: !!s.parts.wings, batWings: s.parts.wings === 'leather' || s.parts.wings === 'drake',
+      wings: !!s.parts.wings, batWings: !!(G.WING_JOINTS[s.parts.wings] && G.WING_JOINTS[s.parts.wings].kind === 'membrane'),
       tail: s.parts.tail ? (s.parts.tail === 'stub' ? 'stub' : s.parts.tail === 'plume' ? 'bushy' : 'long') : 'none',
       horns: s.parts.horns ? 'two' : 'none', ears: s.parts.ears ? (s.parts.ears === 'long' ? 'long' : s.parts.ears === 'round' ? 'round' : 'pointed') : 'none',
       shell: s.parts.body === 'shelled', legs: s.body === 'insect' ? 6 : p.parts.legs,
     });
     p.custom = s.place;
+    p.face = s.face;
     p.skin = s.skin;
     p.colors = Object.assign({}, p.colors, { primary: hex(s.cols[0]), secondary: hex(s.cols[1]) });
     p.colorNames = [];
