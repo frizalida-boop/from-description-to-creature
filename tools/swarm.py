@@ -25,6 +25,18 @@ def http(method, url, key=None, body=None, timeout=90):
         return json.loads(r.read().decode('utf-8'))
 
 
+def env_key():
+    """Key from the git-ignored .env file in the game folder (line OPENROUTER_API_KEY=...)."""
+    path = os.path.join(ROOT, '.env')
+    if not os.path.exists(path):
+        return None
+    for line in open(path, encoding='utf-8-sig'):
+        k, _, v = line.strip().partition('=')
+        if k.strip() == 'OPENROUTER_API_KEY':
+            return v.strip().strip('"').strip("'") or None
+    return None
+
+
 def is_zero(v):
     try:
         return float(v) == 0.0
@@ -96,9 +108,9 @@ def main():
     models = free_models()
     if a.list:
         print('\n'.join(models)); return
-    key = os.environ.get('OPENROUTER_API_KEY')
+    key = os.environ.get('OPENROUTER_API_KEY') or env_key()
     if not key:
-        sys.exit('Set the OPENROUTER_API_KEY environment variable first.')
+        sys.exit('Put your key after OPENROUTER_API_KEY= in the .env file in the game folder, or set the OPENROUTER_API_KEY environment variable.')
     task = open(a.file, encoding='utf-8').read() if a.file else a.task
     if not task:
         sys.exit('Give a task, or --file task.md')
