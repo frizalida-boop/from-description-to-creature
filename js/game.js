@@ -270,7 +270,9 @@ GP.save = function () {
     meta: G.Meta ? G.Meta.save(this) : undefined,
     wilds: this.wilds.filter(w => !w.dead && !w.boss).map(w => ({ role: w.wild.role || undefined, mate: w.wild.mate || undefined, text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, water: !!w.wild.water, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin }, growth: w.growth, sex: w.sex, baby: !!w.wild.isBaby, passport: w.p.child ? w.p : undefined })),
   };
-  try { localStorage.setItem(G.SAVE_KEY, JSON.stringify(data)); this.lastSave = this.time; return true; } catch (e) { return false; }
+  const json = JSON.stringify(data);
+  if (G.Cloud) G.Cloud.put(G.SAVE_KEY, json);
+  try { localStorage.setItem(G.SAVE_KEY, json); this.lastSave = this.time; return true; } catch (e) { this.lastSave = this.time; return !!(G.Cloud && G.Cloud.db); }
 };
 GP.hasSave = function () { return !!localStorage.getItem(G.SAVE_KEY); };
 GP.loadGame = async function () {

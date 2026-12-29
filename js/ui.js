@@ -113,9 +113,12 @@ U.bindUI = function () {
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
       this.photo = cv.toDataURL('image/jpeg', 0.85); this.photoCanvas = cv;
       $('photo-img').src = this.photo; $('photo-drop').classList.add('has');
-      URL.revokeObjectURL(img.src);
+      URL.revokeObjectURL(img.src); $('photo-hint').textContent = 'Нажми, чтобы выбрать другую картинку';
+      this.passport = null; this.doCreate();
     };
+    img.onerror = () => { $('photo-hint').textContent = 'Эта картинка не открылась: выбери JPG или PNG'; };
     img.src = URL.createObjectURL(f);
+    e.target.value = '';
   });
   // случайное существо
   click('btn-random', () => {
@@ -226,12 +229,17 @@ U.doCreate = async function () {
     if (this.mode === 'build') { this.basePassport = res.passport; res.passport = G.Builder.apply(res.passport); }
     if (this.mode === 'photo') {
       png = null;
-      if (res.passport.source !== 'claude') {
-        // без Claude: только цвета с картинки
-        const cols = G.photoColors(this.photoCanvas);
-        if (cols) { res.passport.colors.primary = cols[0]; res.passport.colors.secondary = cols[1]; }
-        res.note = (res.note ? res.note + ' ' : '') + 'Без Claude вид по фото не узнать: взяты только цвета. Включи Claude в настройках.';
+      const cols = G.photoColors(this.photoCanvas);
+      if (cols && res.passport.source !== 'claude') { res.passport.colors.primary = cols[0]; res.passport.colors.secondary = cols[1]; }
+      // форма и окраска берутся прямо с фото: вырезаем существо из фона и строим по силуэту
+      const cut = G.Drawn.cutout(this.photoCanvas);
+      if (cut) {
+        res.passport.drawing = { png: cut, view: 'side', photo: true };
+        const d = await G.Drawn.prepare(res.passport).catch(() => null);
+        if (!d) delete res.passport.drawing;
+        else res.note = (res.note ? res.note + ' ' : '') + 'Модель построена по силуэту с фото.';
       }
+      if (!res.passport.drawing && res.passport.source !== 'claude') res.note = (res.note ? res.note + ' ' : '') + 'Не удалось отделить существо от фона: взяты цвета. Лучше всего подходит фото сбоку на ровном фоне.';
     }
     if (this.randomLook) { G.randomLook(res.passport, this.randomLook, 1); this.randomLook = null; }
     if (png) {

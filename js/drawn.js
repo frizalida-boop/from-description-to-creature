@@ -27,6 +27,88 @@ G.Drawn.prepare = function (p) {
   });
 };
 
+// Фото -> «рисунок»: вырезаем существо из фона (фон берём по краям картинки),
+// получаем PNG с прозрачным фоном, который дальше разбирается как рисунок.
+G.Drawn.cutout = function (src) {
+  const W = G.Drawn.W, H = G.Drawn.H, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const k = Math.min(W / src.width, H / src.height) * 0.94, w = Math.round(src.width * k), h = Math.round(src.height * k);
+  const ox = (W - w) >> 1, oy = (H - h) >> 1;
+  ctx.drawImage(src, ox, oy, w, h);
+  const im = ctx.getImageData(0, 0, W, H), d = im.data;
+  // цвета фона: самые частые цвета по краю фото
+  const buckets = new Map(), edge = [];
+  const add = (x, y) => { const i = (y * W + x) * 4; edge.push(i); const q = (d[i] >> 5) * 64 + (d[i + 1] >> 5) * 8 + (d[i + 2] >> 5); const b = buckets.get(q) || { n: 0, r: 0, g: 0, b: 0 }; b.n++; b.r += d[i]; b.g += d[i + 1]; b.b += d[i + 2]; buckets.set(q, b); };
+  for (let x = ox; x < ox + w; x += 2) { add(x, oy); add(x, oy + h - 1); }
+  for (let y = oy; y < oy + h; y += 2) { add(ox, y); add(ox + w - 1, y); }
+  const list = [...buckets.values()].sort((a, b) => b.n - a.n), bg = []; let acc = 0;
+  for (const b of list) { bg.push([b.r / b.n, b.g / b.n, b.b / b.n]); acc += b.n; if (acc > edge.length * 0.85 || bg.length >= 8) break; }
+  const far = (i) => { let m = 1e9; for (const c of bg) { const dr = d[i] - c[0], dg = d[i + 1] - c[1], db = d[i + 2] - c[2]; const s = dr * dr + dg * dg + db * db; if (s < m) m = s; } return m; };
+  // клетки 4x4: насколько клетка непохожа на фон
+  const C = 4, GW = W / C, GH = H / C, GN = GW * GH, score = new Float32Array(GN);
+  const cc = new Float32Array(GN * 3), farc = (r, g, b) => { let m = 1e9; for (const c of bg) { const s = (r - c[0]) ** 2 + (g - c[1]) ** 2 + (b - c[2]) ** 2; if (s < m) m = s; } return Math.sqrt(m); };
+  for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
+    const cx = gx * C + 2, cy = gy * C + 2;
+    if (cx < ox || cx >= ox + w || cy < oy || cy >= oy + h) continue;
+    let r = 0, g = 0, b = 0;
+    for (let yy = 0; yy < C; yy++) for (let xx = 0; xx < C; xx++) { const q = ((gy * C + yy) * W + gx * C + xx) * 4; r += d[q]; g += d[q + 1]; b += d[q + 2]; }
+    const i = gy * GW + gx; cc[i * 3] = r / 16; cc[i * 3 + 1] = g / 16; cc[i * 3 + 2] = b / 16;
+    score[i] = farc(cc[i * 3], cc[i * 3 + 1], cc[i * 3 + 2]);
+  }
+  // порог: чуть выше «шума» фона
+  const vals = [];
+  for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) { const cx = gx * C + 2, cy = gy * C + 2; if (cx >= ox && cx < ox + w && cy >= oy && cy < oy + h) vals.push(score[gy * GW + gx]); }
+  if (!vals.length) return null;
+  vals.sort((a, b) => a - b);
+  const T = Math.max(40, vals[Math.floor(vals.length * 0.3)] * 1.5);
+  const fgc = new Uint8Array(GN); for (let i = 0; i < GN; i++) fgc[i] = score[i] > T ? 1 : 0;
+  // связные пятна; лучшее — крупное, контрастное и ближе к центру
+  const cdist = (a, b) => Math.hypot(cc[a * 3] - cc[b * 3], cc[a * 3 + 1] - cc[b * 3 + 1], cc[a * 3 + 2] - cc[b * 3 + 2]);
+  const lab = new Int32Array(GN).fill(-1), comps = [];
+  for (let i = 0; i < GN; i++) {
+    if (!fgc[i] || lab[i] >= 0) continue;
+    const id = comps.length, cm = { n: 0, s: 0, sx: 0, sy: 0, r: 0, g: 0, b: 0, edge: 0, x0: GW, x1: 0, y0: GH, y1: 0 }, st = [i]; lab[i] = id;
+    while (st.length) {
+      const j = st.pop(), x = j % GW, y = (j / GW) | 0; cm.n++; cm.s += score[j]; cm.sx += x; cm.sy += y; cm.r += cc[j * 3]; cm.g += cc[j * 3 + 1]; cm.b += cc[j * 3 + 2];
+      if (x < cm.x0) cm.x0 = x; if (x > cm.x1) cm.x1 = x; if (y < cm.y0) cm.y0 = y; if (y > cm.y1) cm.y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= GW || Y >= GH) continue; const k2 = Y * GW + X; if (fgc[k2] && lab[k2] < 0 && cdist(j, k2) < 40) { lab[k2] = id; st.push(k2); } }
+    }
+    comps.push(cm);
+  }
+  if (!comps.length) return null;
+  const mx = (ox + w / 2) / C, my = (oy + h / 2) / C, R = Math.max(w, h) / C / 2;
+  let best = null, bs = -1;
+  comps.forEach((cm, id) => {
+    if (cm.n < 20) return;
+    const dc = Math.hypot(cm.sx / cm.n - mx, cm.sy / cm.n - my) / R;
+    const s = cm.n * (cm.s / cm.n) * Math.max(0.15, 1 - dc);
+    if (s > bs) { bs = s; best = id; }
+  });
+  if (best == null) return null;
+  const B = comps[best];
+  // крылья и лапы часто отрываются: добавляем пятна, касающиеся рамки главного
+  const keep = new Uint8Array(comps.length); keep[best] = 1;
+  const col = (cm) => [cm.r / cm.n, cm.g / cm.n, cm.b / cm.n], bc = col(B);
+  comps.forEach((cm, id) => { if (id === best || cm.n < 6 || cm.n > B.n) return; const c = col(cm); if (Math.hypot(c[0] - bc[0], c[1] - bc[1], c[2] - bc[2]) > 70) return; if (cm.x1 >= B.x0 - 2 && cm.x0 <= B.x1 + 2 && cm.y1 >= B.y0 - 2 && cm.y0 <= B.y1 + 2) keep[id] = 1; });
+  // смыкание (радиус 3 клетки): светлое брюхо или тень не отрывают лапы от тела
+  let m = new Uint8Array(GN); for (let i = 0; i < GN; i++) m[i] = lab[i] >= 0 && keep[lab[i]] ? 1 : 0;
+  const morph = (src, grow) => { const o = new Uint8Array(GN); for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { let v = grow ? 0 : 1; for (let dy = -3; dy <= 3 && v !== (grow ? 1 : 0); dy++) for (let dx = -3; dx <= 3; dx++) { if (dx * dx + dy * dy > 10) continue; const X = x + dx, Y = y + dy; const s = X < 0 || Y < 0 || X >= GW || Y >= GH ? 0 : src[Y * GW + X]; if (grow && s) { v = 1; break; } if (!grow && !s) { v = 0; break; } } o[y * GW + x] = v; } return o; };
+  m = morph(morph(m, true), false);
+  let fg = 0;
+  for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
+    const i = gy * GW + gx, on = !!m[i];
+    if (on) fg++;
+    for (let yy = 0; yy < C; yy++) for (let xx = 0; xx < C; xx++) d[((gy * C + yy) * W + gx * C + xx) * 4 + 3] = on ? 255 : 0;
+  }
+  const frac = fg / (w * h / (C * C));
+  if (frac < 0.01 || frac > 0.8) return null; // существо не отделилось от фона
+  ctx.putImageData(im, 0, 0);
+  // в сохранении храним вдвое меньшую копию: модель строится так же, а сохранение лёгкое
+  const sm = document.createElement('canvas'); sm.width = W / 2; sm.height = H / 2;
+  sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height);
+  return sm.toDataURL('image/webp', 0.9).startsWith('data:image/webp') ? sm.toDataURL('image/webp', 0.9) : sm.toDataURL('image/png');
+};
+
 // ---------- Разбор рисунка: силуэт, толщина, части тела ----------
 G.Drawn.analyze = function (cv, view) {
   const front = view === 'front';

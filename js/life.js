@@ -125,7 +125,7 @@ G.Life = {
     const p = new THREE.Vector3(x, 0, z), q = p.clone(); game.world.collide(q, rad);
     if (q.distanceTo(p) > 0.05) return { ok: false, why: 'мешает дерево или камень' };
     const W = game.world;
-    const ledge = (G.LEDGES || []).some(L => Math.hypot(L.x - x, L.z - z) < L.r) || (G.PILLARS || []).some(P => Math.hypot(P[0] - x, P[1] - z) < P[2]);
+    const ledge = (G.LEDGES || []).some(L => !L.step && Math.hypot(L.x - x, L.z - z) < L.r) || (G.PILLARS || []).some(P => Math.hypot(P[0] - x, P[1] - z) < P[2]);
     const cave = W.caves.some(c => Math.hypot(c.x - x, c.z - z) < c.r + 1);
     const busy = [game.nest, game.den].some(o => o && o.mesh && Math.hypot(o.x - x, o.z - z) < o.mesh.userData.R + rad + 0.5);
     if (busy) return { ok: false, why: 'тут уже есть гнездо или логово' };
@@ -419,6 +419,14 @@ G.Life = {
     const pl = game.player; if (!pl) return;
     if (pl.layCd > 0) pl.layCd -= dt;
     this.updatePlace(game);
+    // самка, готовая нести яйца, рядом со свободным гнездовым уступом — подсказка
+    if (pl.sex === 'f' && pl.growth >= 0.75 && !game.nest && game.world.nestLedges) {
+      for (const L of game.world.nestLedges) {
+        if (L.hinted || Math.hypot(L.x - pl.pos.x, L.z - pl.pos.z) > 14) continue;
+        L.hinted = true;
+        game.ui.toast('Гнездовой уступ! Здесь яйца в безопасности: встань на уступ и построй гнездо (' + G.keyName(G.Input.bindings.nest) + ').', 'info', 5);
+      }
+    }
     this.updateBuild(game, dt);
     this.updateWildEggs(game, dt);
     const n = game.nest;

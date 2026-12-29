@@ -579,8 +579,8 @@ head('crocodilian', '', 'water,predator,tough', 'quadruped,serpent', ((0, 0.03, 
      extra=lambda p: [prim('tooth', 'cone', (s * 0.04, -0.03, 0.25 + i * 0.06), (0.008, 0.02, 0.008), 'horn_ivory', p, rot=(math.pi, 0, 0), seg=5) for s in (-1, 1) for i in range(6)])
 head('porcine', '', 'forest,strong', 'quadruped', ((0, 0.06, 0.08), 0.13), [(0, 0.02, 0.22, 0.08), (0, 0.0, 0.32, 0.07)], (0.08, 0.1, 0.17, 0.014), (0, 0.17, 0.04), (0, 0.17, 0.09),
      extra=lambda p: (prim('snout', 'cyl', (0, 0.0, 0.39), (0.06, 0.02, 0.05), 'secondary', p, rot=(math.pi / 2, 0, 0), seg=12), [prim('tusk', 'cone', (s * 0.06, -0.01, 0.3), (0.012, 0.05, 0.012), 'horn_ivory', p, rot=(-0.3, 0, -s * 0.3), seg=6) for s in (-1, 1)]))
-head('raptor', '', 'sky,predator', 'bird', ((0, 0.06, 0.05), 0.11), None, (0.06, 0.09, 0.1, 0.017), (0, 0.15, 0.02), (0, 0.16, 0.04),
-     extra=lambda p: (chain('beak', [(0, 0.06, 0.13, 0.04), (0, 0.04, 0.22, 0.028), (0, -0.01, 0.27, 0.012), (0, -0.05, 0.26, 0.004)], 'horn', p, levels=1),
+head('raptor', '', 'sky,predator', 'bird', ((0, 0.06, 0.05), 0.12), [(0, 0.05, 0.12, 0.085)], (0.065, 0.1, 0.11, 0.017), (0, 0.16, 0.02), (0, 0.17, 0.04),
+     extra=lambda p: (chain('beak', [(0, 0.07, 0.16, 0.045), (0, 0.05, 0.25, 0.03), (0, -0.01, 0.3, 0.013), (0, -0.05, 0.29, 0.004)], 'horn', p, levels=1),
                       [prim('brow', 'sphere', (s * 0.06, 0.12, 0.1), (0.04, 0.015, 0.03), 'primary', p) for s in (-1, 1)]))
 head('duck', '', 'water,playful', 'bird', ((0, 0.06, 0.04), 0.1), None, (0.065, 0.09, 0.09, 0.015), (0, 0.14, 0.02), (0, 0.15, 0.04),
      extra=lambda p: prim('bill', 'sphere', (0, 0.03, 0.18), (0.05, 0.018, 0.1), 'horn', p))
@@ -703,8 +703,11 @@ head('basilisk', '', 'poison,stealth,magic', 'serpent,quadruped', ((0, 0.04, 0.1
      jaw=[(0, -0.04, 0.14, 0.065), (0, -0.04, 0.27, 0.04)],
      extra=lambda p: (panel('crown', [(0, 0.1, 0.18), (0, 0.24, 0.1), (0, 0.27, 0.0), (0, 0.22, -0.08), (0, 0.1, -0.02)], 'secondary_membrane', p, thick=0.008, side=True),
                       [prim('fang', 'cone', (s * 0.035, -0.04, 0.27), (0.009, 0.035, 0.009), 'horn_ivory', p, rot=(math.pi, 0, 0), seg=6) for s in (-1, 1)]))
-head('griffin', '', 'sky,proud,predator', 'quadruped,bird', ((0, 0.06, 0.05), 0.12), None, (0.065, 0.1, 0.11, 0.018), (0, 0.16, 0.02), (0, 0.17, 0.04),
-     extra=lambda p: (chain('beak', [(0, 0.07, 0.14, 0.045), (0, 0.05, 0.24, 0.032), (0, -0.01, 0.3, 0.014), (0, -0.06, 0.29, 0.004)], 'horn', p, levels=1),
+head('griffin', '', 'sky,proud,predator', 'quadruped,bird', ((0, 0.07, 0.06), 0.14), [(0, 0.06, 0.15, 0.1)], (0.075, 0.11, 0.13, 0.018), (0, 0.18, 0.02), (0, 0.19, 0.04),
+     extra=lambda p: (chain('beak', [(0, 0.08, 0.19, 0.055), (0, 0.06, 0.28, 0.038), (0, 0.0, 0.34, 0.016), (0, -0.06, 0.33, 0.005)], 'horn', p, levels=1),
+                      chain('lowbeak', [(0, 0.0, 0.18, 0.04), (0, -0.01, 0.27, 0.022)], 'horn', p, levels=1),
+                      [prim('cheek', 'sphere', (s * 0.07, 0.03, 0.08), (0.06, 0.07, 0.08), 'primary', p) for s in (-1, 1)],
+                      [prim('brow', 'sphere', (s * 0.065, 0.13, 0.12), (0.045, 0.018, 0.035), 'primary', p) for s in (-1, 1)],
                       [prim('tuft', 'cone', (s * 0.07, 0.17, -0.03), (0.025, 0.08, 0.015), 'secondary', p, rot=(-0.9, 0, s * 0.35), seg=6) for s in (-1, 1)],
                       [prim('crest', 'cone', (0, 0.15 - 0.02 * i, -0.04 - 0.05 * i), (0.02, 0.07, 0.012), 'secondary', p, rot=(-1.1, 0, 0), seg=6) for i in range(3)]))
 head('kirin', '', 'magic,proud,prey', 'quadruped', ((0, 0.08, 0.06), 0.11), [(0, 0.04, 0.2, 0.08), (0, -0.02, 0.36, 0.06), (0, -0.04, 0.44, 0.05)], (0.075, 0.1, 0.12, 0.016), (0, 0.17, 0.03), (0, 0.18, 0.08),

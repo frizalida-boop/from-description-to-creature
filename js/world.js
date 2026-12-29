@@ -40,6 +40,8 @@ G.LAKE = { x: 118, z: -12, r: 54 };
 // Океан на юге: глубокий, с рифами, у края мира — морские скалы
 G.OCEAN = { x: -10, z: 168, r: 72 };
 G.Ponds = [G.LAKE, { x: -40, z: 70, r: 11 }, { x: -150, z: 40, r: 9 }, { x: 30, z: 60, r: 8 }, { x: 228, z: 52, r: 11 }, { x: -160, z: -172, r: 13 }];
+// водопои (родники) по всем землям, подальше от озёр и рек — считаются ниже, после уступов
+G.SPRINGS = [];
 // океан тянется на юг до края мира
 G.oceanDist = (x, z) => Math.hypot(x - G.OCEAN.x, z - G.clamp(z, G.OCEAN.z, G.OCEAN.z + 160));
 
@@ -66,8 +68,13 @@ G.heightAt = function (x, z) {
   const dm = Math.hypot(x - G.ZONES.mountains.x, z - G.ZONES.mountains.z);
   const mk = smooth(110, 25, dm);
   if (mk > 0) {
-    const ridge = 1 - Math.abs(G.noise2(x * 0.02 + 11, z * 0.02 + 5) * 2 - 1);
-    h += mk * (10 + ridge * ridge * 26 + G.noise2(x * 0.05, z * 0.05) * 6);
+    // два слоя острых хребтов, между ними долины; выше 12 м — каменные пласты с обрывами
+    const r1 = 1 - Math.abs(G.noise2(x * 0.018 + 11, z * 0.018 + 5) * 2 - 1);
+    const r2 = 1 - Math.abs(G.noise2(x * 0.047 + 3, z * 0.047 - 7) * 2 - 1);
+    let m = 8 + r1 * r1 * 30 + r2 * r2 * r1 * 12 + (G.noise2(x * 0.09, z * 0.09) - 0.5) * 3;
+    const st = 4.2, tt = m / st, fr = tt - Math.floor(tt);
+    m = G.lerp(m, (Math.floor(tt) + smooth(0.55, 0.85, fr)) * st, 0.55 * smooth(10, 18, m));
+    h += mk * m;
   }
   // грибная долина: широкая чаша
   const dv = Math.hypot(x - G.ZONES.mushroom.x, z - G.ZONES.mushroom.z);
@@ -101,11 +108,16 @@ G.heightAt = function (x, z) {
     if (d < P[2] + 3) h = G.lerp(h, P[3] + (G.noise2(x * 0.3, z * 0.3) - 0.5) * 1.2, smooth(P[2] + 2.5, P[2], d));
   }
   // уступы на склонах гор: ровные полки с обрывом за спиной
-  for (const L of G.LEDGES) {
+  if (dm < 125) for (const L of G.LEDGES) {
     const d = Math.hypot(x - L.x, z - L.z);
     let k = d < L.r + 3 ? smooth(L.r + 3, L.r, d) : 0;
     if (L.cave) { const dc = Math.hypot(x - L.cx, z - L.cz); if (dc < L.cr + 1.2) k = Math.max(k, smooth(L.cr + 1.2, L.cr, dc)); }
     if (k > 0) h = G.lerp(h, L.h + (G.noise2(x * 0.4, z * 0.4) - 0.5) * 0.25, k);
+  }
+  // водопои: неглубокая чаша с ровным краем
+  for (const S of G.SPRINGS) {
+    const d = Math.hypot(x - S.x, z - S.z);
+    if (d < S.r + 2.5) { const tg = d < S.r ? S.h - 1.3 * (1 - (d / S.r) * (d / S.r)) : S.h; h = G.lerp(h, tg, smooth(S.r + 2.5, S.r, d)); }
   }
   // река
   const dr = G.riverDist(x, z);
@@ -142,27 +154,64 @@ G.inWater = (x, z) => G.heightAt(x, z) < G.WATER_Y - 0.3;
 G.LEDGES = [];
 (function () {
   const M = G.ZONES.mountains, cand = [];
-  for (let gx = -100; gx <= 100; gx += 6) for (let gz = -100; gz <= 100; gz += 6) {
+  for (let gx = -100; gx <= 100; gx += 4) for (let gz = -100; gz <= 100; gz += 4) {
     const x = M.x + gx, z = M.z + gz;
     if (Math.hypot(gx, gz) > 95 || Math.hypot(x, z) > G.WORLD_R - 25 || G.zoneAt(x, z) !== 'mountains') continue;
     if (G.PILLARS.some(P => Math.hypot(P[0] - x, P[1] - z) < P[2] + 14)) continue;
     const h = G.heightAt(x, z);
-    if (h < 11) continue;
+    if (h < 9) continue;
     const gxh = G.heightAt(x + 2, z) - G.heightAt(x - 2, z), gzh = G.heightAt(x, z + 2) - G.heightAt(x, z - 2);
     const slope = Math.hypot(gxh, gzh) / 4;
-    if (slope < 0.35 || slope > 2.2) continue;
+    if (slope < 0.3 || slope > 3) continue;
     const gl = Math.hypot(gxh, gzh);
     cand.push({ x, z, h, score: h + slope * 6, out: { x: -gxh / gl, z: -gzh / gl } });
   }
   cand.sort((a, b) => b.score - a.score);
   for (const c of cand) {
-    if (G.LEDGES.length >= 10) break;
-    if (G.LEDGES.some(L => Math.hypot(L.x - c.x, L.z - c.z) < 18)) continue;
-    const cave = G.LEDGES.length % 2 === 0;
+    if (G.LEDGES.filter(L => !L.step).length >= 16) break;
+    if (G.LEDGES.some(L => Math.hypot(L.x - c.x, L.z - c.z) < (L.step ? 6 : 16))) continue;
+    const cave = G.LEDGES.filter(L => !L.step).length % 4 === 0;
     // у пещеры полка выдвинута вперёд, а сама пещера уходит в склон
     const L = { x: c.x + (cave ? c.out.x * 3 : 0), z: c.z + (cave ? c.out.z * 3 : 0), h: c.h - 0.5, r: 5.5, out: c.out, cave };
     if (cave) { L.cx = c.x - c.out.x * 2.5; L.cz = c.z - c.out.z * 2.5; L.cr = 4.5 * 1.25 + 0.3; }
+    else L.nestSpot = true;
     G.LEDGES.push(L);
+    // тропа-ступени вниз по склону, чтобы до гнездового уступа дошли и нелетающие
+    if (!cave) {
+      const sx = -c.out.z, sz = c.out.x;
+      let px = L.x + c.out.x * (L.r - 1.5), pz = L.z + c.out.z * (L.r - 1.5), ph = L.h;
+      for (let k = 1; k <= 6; k++) {
+        const side = k % 2 ? 1 : -1;
+        px += c.out.x * 3.2 + sx * side * 2.2; pz += c.out.z * 3.2 + sz * side * 2.2;
+        const gh = G.heightAt(px, pz);
+        if (gh > ph - 0.4) break; // дальше склон уже не ниже
+        ph = Math.max(gh, ph - 1.6);
+        G.LEDGES.push({ x: px, z: pz, h: ph, r: 2.6, step: true });
+        if (ph - gh < 0.5) break;
+      }
+    }
+  }
+})();
+
+// Водопои: ровные места в каждой земле, далеко от другой воды. В горах — на склонах.
+(function () {
+  const want = { forest: 3, meadow: 3, mountains: 4, ruins: 2, desert: 2, tundra: 2, mushroom: 2, volcano: 1, swamp: 0, lake: 0, ocean: 0 };
+  const rr = G.rng(97531);
+  for (const zk in want) {
+    let n = 0;
+    for (let t = 0; t < 1400 && n < want[zk]; t++) {
+      const x = rr.range(-G.WORLD_R, G.WORLD_R), z = rr.range(-G.WORLD_R, G.WORLD_R);
+      if (Math.hypot(x, z) > G.WORLD_R - 32 || Math.hypot(x, z) < 24 || G.zoneAt(x, z) !== zk) continue;
+      const h = G.heightAt(x, z);
+      if (h < G.WATER_Y + 1.6) continue;
+      const sl = Math.max(Math.abs(G.heightAt(x + 3, z) - h), Math.abs(G.heightAt(x - 3, z) - h), Math.abs(G.heightAt(x, z + 3) - h), Math.abs(G.heightAt(x, z - 3) - h));
+      if (sl > (zk === 'mountains' ? 1.6 : 0.9)) continue;
+      if (G.riverDist(x, z) < 30 || G.Ponds.some(p => Math.hypot(p.x - x, p.z - z) < p.r + 26) || G.oceanDist(x, z) < G.OCEAN.r + 30) continue;
+      if (G.SPRINGS.some(S => Math.hypot(S.x - x, S.z - z) < 45) || G.LEDGES.some(L => Math.hypot(L.x - x, L.z - z) < L.r + 8)) continue;
+      if (G.VOLCANO && Math.hypot(x - G.VOLCANO.x, z - G.VOLCANO.z) < G.VOLCANO.crater + 18) continue;
+      G.SPRINGS.push({ x, z, h, r: 3.6 + rr() * 1.4, zone: zk });
+      n++;
+    }
   }
 })();
 
@@ -264,6 +313,12 @@ G.PropLib.prototype.extra = function (name) {
     const m = [];
     for (let i = 0; i < 9; i++) { const a = i * 0.7; m.push(P(new THREE.ConeGeometry(0.22, 1.8 + (i % 3) * 0.6, 4, 1, true), Math.cos(a) * (1.2 + (i % 2) * 0.5), 4.4 - (i % 3) * 0.3, Math.sin(a) * (1.2 + (i % 2) * 0.5), Math.PI)); }
     return make([[M.bark, t], [M.moss, m]], { collide: 0.7, height: 6 });
+  }
+  if (name === 'log') {
+    // упавшее бревно с мхом и обломком сука
+    const t = [P(new THREE.CylinderGeometry(0.32, 0.4, 4.2, 9), 0, 0.33, 0, 0, Math.PI / 2), P(new THREE.CylinderGeometry(0.08, 0.13, 0.9, 6), 0.6, 0.7, 0.1, 0.3, -0.5)];
+    const m = [P(new THREE.SphereGeometry(0.36, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(2.6, 0.5, 1.05), -0.3, 0.56, 0)];
+    return make([[M.bark, t], [M.moss, m]], { collide: 0.45, height: 0.8 });
   }
   if (name === 'lava_rock') {
     const r = [P(new THREE.DodecahedronGeometry(1, 0).scale(1.2, 0.8, 1), 0, 0.5, 0), P(new THREE.DodecahedronGeometry(0.6, 0), 0.9, 0.3, 0.4)];
@@ -485,6 +540,7 @@ G.World = function (scene, quality) {
   this.nests = [];
   // уступы в горах: гнёзда и пещеры внутри склона, вход смотрит наружу
   for (const L of G.LEDGES) {
+    if (L.step) continue;
     if (L.cave) {
       const s = 1.25, rot = Math.atan2(L.out.x, L.out.z), R = 4.5 * s;
       const cx = L.cx, cz = L.cz;
@@ -500,24 +556,31 @@ G.World = function (scene, quality) {
       scene.add(hole);
       this.caves.push({ x: cx, z: cz, r: R * 0.8, ledge: true });
       this.landmarks.push({ name: 'Пещера в скале', zone: 'mountains', x: cx, z: cz, r: 6, cave: true });
-    } else {
+    } else if (this.nests.length % 3 === 1) {
+      // часть уступов уже заняли дикие птицы
       L.egg = { x: L.x + L.out.x * 1.5, z: L.z + L.out.z * 1.5, y: L.h, s: r.range(1, 1.3) };
       put('nest', L.egg.x, L.egg.z, L.egg.s, { y: L.h });
-      this.landmarks.push({ name: 'Уступ', zone: 'mountains', x: L.x, z: L.z, r: 6 });
+      this.landmarks.push({ name: 'Уступ с гнездом', zone: 'mountains', x: L.x, z: L.z, r: 6 });
+    } else {
+      // свободный гнездовой уступ: мох и ветки, мягкий свет — видно издалека
+      for (let k = 0; k < 5; k++) { const a = k * 1.25 + r(); put('fern', L.x + Math.cos(a) * L.r * 0.7, L.z + Math.sin(a) * L.r * 0.7, r.range(0.7, 1), { y: L.h, noCollide: true }); }
+      halo(L.x, L.h + 1.2, L.z, 0xffe6a0, 9, 5, 0.45);
+      this.landmarks.push({ name: 'Гнездовой уступ', zone: 'mountains', x: L.x, z: L.z, r: 6, nestSpot: true });
+      this.nestLedges = this.nestLedges || []; this.nestLedges.push(L);
     }
     this.nests.push({ x: L.x, z: L.z, y: L.h, egg: L.egg || null });
     for (let k = 0; k < 2; k++) { const a = Math.atan2(-L.out.z, -L.out.x) + (k - 0.5) * 1.4; put('rock_' + (k * 2), L.x + Math.cos(a) * L.r * 0.9, L.z + Math.sin(a) * L.r * 0.9, r.range(0.8, 1.2), { noCollide: true }); }
   }
   // Деревья и всё остальное по зонам: [prop, плотность на 1000 м², масштаб]
   const flora = {
-    forest: [['pine_0', 9, 0.8, 1.4], ['pine_1', 6, 0.8, 1.3], ['pine_2', 6, 0.8, 1.4], ['oak_0', 2, 0.8, 1.3], ['oak_1', 1.5, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
-    lake: [['oak_0', 2.5, 0.8, 1.3], ['oak_1', 2, 0.8, 1.3], ['pine_2', 2, 0.8, 1.3], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
-    mountains: [['pine_snow', 6, 0.8, 1.4], ['pine_2', 3, 0.7, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
-    mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
+    forest: [['pine_0', 13, 0.75, 1.6], ['pine_1', 9, 0.75, 1.5], ['pine_2', 9, 0.75, 1.6], ['oak_0', 3.5, 0.8, 1.5], ['oak_1', 2.8, 0.8, 1.5], ['log', 1.2, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
+    lake: [['oak_0', 3.5, 0.8, 1.4], ['oak_1', 3, 0.8, 1.4], ['pine_2', 3, 0.8, 1.4], ['log', 0.6, 0.8, 1.2], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
+    mountains: [['pine_snow', 8, 0.7, 1.5], ['pine_2', 4, 0.7, 1.3], ['log', 0.4, 0.8, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
+    mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['log', 0.6, 0.8, 1.2], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
     meadow: [['grass_0', 30, 0.8, 1.3], ['grass_1', 22, 0.8, 1.2], ['oak_0', 0.8, 0.8, 1.3], ['oak_1', 0.6, 0.8, 1.2], ['rock_1', 0.6, 0.5, 1.2], ['rock_3', 0.5, 0.5, 1.1], ['fern', 3, 0.6, 1.1]],
     ocean: [['rock_2', 1.2, 0.6, 1.5], ['rock_3', 1, 0.5, 1.4], ['oak_1', 0.4, 0.8, 1.2], ['fern', 3, 0.6, 1.1]],
     desert: [['cactus_0', 1.6, 0.8, 1.4], ['cactus_1', 1.4, 0.8, 1.3], ['rock_0', 0.8, 0.5, 1.4], ['rock_2', 0.6, 0.6, 1.5], ['cliff_0', 0.18, 1, 1.8], ['cliff_1', 0.18, 1, 1.8], ['deadtree_1', 0.25, 0.7, 1.1], ['palm', 0.15, 0.9, 1.2]],
-    swamp: [['swamp_tree', 3.2, 0.8, 1.5], ['deadtree_0', 1.6, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['reeds', 9, 0.8, 1.5], ['rock_3', 0.5, 0.5, 1.2], ['mushroom_1', 1.2, 0.8, 1.4]],
+    swamp: [['swamp_tree', 4.5, 0.8, 1.6], ['log', 1, 0.8, 1.3], ['deadtree_0', 1.6, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['reeds', 9, 0.8, 1.5], ['rock_3', 0.5, 0.5, 1.2], ['mushroom_1', 1.2, 0.8, 1.4]],
     volcano: [['lava_rock', 2.6, 0.7, 1.7], ['rock_0', 1.8, 0.6, 1.8], ['rock_2', 1.2, 0.6, 1.6], ['cliff_0', 0.3, 0.8, 1.5], ['cliff_1', 0.3, 0.8, 1.5], ['deadtree_1', 0.6, 0.7, 1.1]],
     tundra: [['pine_snow', 3.2, 0.8, 1.3], ['ice_spike', 1.2, 0.7, 1.6], ['rock_2', 1.6, 0.6, 1.6], ['rock_0', 1, 0.5, 1.4], ['cliff_1', 0.15, 0.8, 1.3]],
     ruins: [['column', 0.6, 0.9, 1.2], ['column_broken', 1.2, 0.8, 1.3], ['column_fallen', 0.8, 0.8, 1.2], ['wall', 0.6, 0.9, 1.3], ['arch', 0.15, 1, 1.2], ['deadtree_0', 1, 0.8, 1.2], ['oak_0', 1, 0.8, 1.1], ['rock_1', 1.5, 0.5, 1.3], ['fern', 4, 0.6, 1.2]],
@@ -535,6 +598,9 @@ G.World = function (scene, quality) {
         if (!dry(p.x, p.z, 0.6)) continue;
         if (big && !free(p.x, p.z, big * 0.8)) continue;
         if (this.landmarks.some(l => Math.hypot(l.x - p.x, l.z - p.z) < (l.cave ? 13 : 9))) continue;
+        if (G.SPRINGS.some(S => Math.hypot(S.x - p.x, S.z - p.z) < S.r + 3)) continue;
+        // деревья растут рощами: густая чаща сменяется полянами
+        if (/pine|oak|swamp_tree|deadtree|palm/.test(name) && r() > 0.12 + 0.88 * smooth(0.32, 0.62, G.noise2(p.x * 0.022 + 31, p.z * 0.022 - 17))) continue;
         put(name, p.x, p.z, r.range(s0, s1));
         i++;
       }
@@ -617,6 +683,20 @@ G.World = function (scene, quality) {
     this.shore.push({ x: p.x, z: p.z }); i++;
   }
   this.puddles = [];
+  // водопои: вода в чаше, камни по краю, камыш и мягкий свет
+  this.springs = [];
+  const springMat = new THREE.MeshStandardMaterial({ color: 0x16506a, transparent: true, opacity: 0.85, roughness: 0.05, metalness: 0.5, emissive: 0x06243a, emissiveIntensity: 0.5 });
+  for (const S of G.SPRINGS) {
+    const wy = S.h - 0.35, wr = S.r * 0.86;
+    const disk = new THREE.Mesh(new THREE.CircleGeometry(wr, 24).rotateX(-Math.PI / 2), springMat);
+    disk.position.set(S.x, wy, S.z); scene.add(disk);
+    for (let k = 0; k < 9; k++) { const a = k / 9 * Math.PI * 2 + r() * 0.3; put('rock_' + (k % 4), S.x + Math.cos(a) * (S.r + 0.6), S.z + Math.sin(a) * (S.r + 0.6), r.range(0.35, 0.6), { noCollide: true }); }
+    for (let k = 0; k < 5; k++) { const a = r() * Math.PI * 2; put('reeds', S.x + Math.cos(a) * (S.r - 0.2), S.z + Math.sin(a) * (S.r - 0.2), r.range(0.7, 1.1), { noCollide: true }); }
+    halo(S.x, wy + 0.6, S.z, 0x7fd8ff, S.r * 2.4, 2.5, 0.35);
+    for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; this.shore.push({ x: S.x + Math.cos(a) * (S.r + 0.3), z: S.z + Math.sin(a) * (S.r + 0.3), spring: S }); }
+    this.springs.push({ x: S.x, z: S.z, r: wr, y: wy });
+    this.landmarks.push({ name: 'Водопой', zone: S.zone, x: S.x, z: S.z, r: 6, spring: true });
+  }
   // водоросли на глубине
   for (let i = 0, t = 0; i < 260 * qk && t < 30000; t++) {
     const p = rnd(); const h = G.heightAt(p.x, p.z);

@@ -810,7 +810,7 @@ G.Meta = {
   // ---------- Хардкор: смерть навсегда ----------
   permadeath(game) {
     const m = game.meta, pl = game.player;
-    localStorage.removeItem(G.SAVE_KEY);
+    localStorage.removeItem(G.SAVE_KEY); if (G.Cloud) G.Cloud.remove(G.SAVE_KEY);
     game.state = 'over'; G.Input.unlock();
     $m('go-text').innerHTML = G.esc(pl.p.name) + ' прожил ' + ((game.world.day || 0) + 1) + ' дн. и дошёл до уровня ' + pl.level + '.<br>Друзей в стае: ' + game.wilds.filter(w => w.wild.isFriend && !w.dead).length + ' · легенд повержено: ' + m.shards.length + ' · видов в энциклопедии: ' + Object.keys(m.dex).length + '.<br>Сохранение удалено. Хардкор не прощает.';
     game.ui.show('gameover');

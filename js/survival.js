@@ -201,6 +201,7 @@ G.Survival = {
     r = r || 2;
     if (G.heightAt(x, z) < G.WATER_Y - 0.05) return { x, z };
     for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2, nx = x + Math.cos(a) * r, nz = z + Math.sin(a) * r; if (G.heightAt(nx, nz) < G.WATER_Y - 0.05) return { x: nx, z: nz }; }
+    for (const S of G.SPRINGS || []) { const d = Math.hypot(S.x - x, S.z - z); if (d < S.r * 0.86 + r) { const k = d > 0.01 ? Math.max(0, d - r * 0.5) / d : 0; return { x: S.x + (x - S.x) * k, z: S.z + (z - S.z) * k }; } }
     const W = G.game && G.game.world;
     if (W && W.puddles) for (const p of W.puddles) if (p.r > 0.3 && Math.hypot(p.x - x, p.z - z) < p.r + r) return p;
     return null;
