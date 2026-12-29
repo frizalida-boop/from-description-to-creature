@@ -978,12 +978,10 @@ def crescent_tail(p):
         z = -0.25 - i * 0.22
         r = 0.115 - i * 0.018
         chain('band', [(0, -0.02, z + 0.025, r * 1.04), (0, -0.02, z - 0.025, r * 1.03)], 'secondary', p, levels=1)
-    # crescent blade at the tip, standing upright
-    outer = [(-0.02 + 0.22 * math.sin(a), -1.22 - 0.22 * math.cos(a) + 0.05) for a in [math.pi * (0.1 + 0.8 * k / 10) for k in range(11)]]
+    # crescent blade at the tip, standing upright: it works as the rudder in flight
+    outer = [(-0.02 + 0.25 * math.sin(a), -1.22 - 0.25 * math.cos(a) + 0.05) for a in [math.pi * (0.1 + 0.8 * k / 10) for k in range(11)]]
     inner = [(-0.02 + 0.13 * math.sin(a), -1.16 - 0.13 * math.cos(a) + 0.05) for a in [math.pi * (0.9 - 0.8 * k / 10) for k in range(11)]]
     flat('crescent', [(y, z) for (y, z) in outer + inner], 'secondary', p, thick=0.012, axis='yz', z=0.0)
-    for s in (-1, 1):
-        panel('fin', [(0, -0.02, -1.0), (s * 0.16, -0.03, -1.12), (s * 0.05, -0.02, -1.15)], 'secondary', p, thick=0.006)
 tail('crescent', 'night,stealth,agile', '', 'quadruped', crescent_tail)
 
 # ---- moon blade set: its own wings, legs and feet

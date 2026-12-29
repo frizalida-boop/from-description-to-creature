@@ -406,7 +406,8 @@ G.buildModelFromParts = function (p) {
   rig.growFeatures = [].concat((rig.hornJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.horns, name: 'рога' })), (rig.fangJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.fangs, name: 'клыки' })),
     (rig.maneJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.mane, name: 'грива' })), (rig.backJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.back, name: 'шипы на спине' })));
   const tail = get('tail', sel.tail);
-  if (tail && bs.tail) { const piv = at(body, bs.tail); G.snapToSurface(piv.parent, body, bodyMeshes, 0.05); piv.add(cloneOf(tail)); rig.tails.push(piv); }
+  if (tail && bs.tail) { const piv = at(body, bs.tail); G.snapToSurface(piv.parent, body, bodyMeshes, 0.05); piv.add(cloneOf(tail)); rig.tails.push(piv); rig.rudder = !!G.RUDDER_TAILS[sel.tail]; }
+  // хвост-руль: лезвие на конце хвоста помогает поворачивать и держать равновесие в полёте
   const wings = get('wings', sel.wings);
   if (wings && G.ARM_WINGS[sel.wings]) {
     // крылья на руках: растут вдоль рук (или передних лап) и двигаются вместе с ними
@@ -628,6 +629,7 @@ G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Новые ноги без своей ступни: какая ступня у них по умолчанию.
 // Лазать по скалам умеют существа с когтями-крючьями (и насекомые).
 G.canClimb = function (c) { const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
+G.RUDDER_TAILS = { crescent: 1, spade: 1 };
 G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
 G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };

@@ -482,7 +482,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   if (hs > 0.3 && this.status.stun <= 0 && (!this.faceLock || this.faceLock <= 0)) {
     const want = Math.atan2(this.vel.x, this.vel.z);
     // шагом поворачивает круто, на бегу и в полёте — широкой дугой
-    const turnRate = flying ? 4 / (1 + hs * 0.04) : Math.max(3, 10 / (1 + hs * 0.12));
+    const turnRate = flying ? 4 / (1 + hs * 0.04) * (this.rig.rudder ? 1.8 : 1) : Math.max(3, 10 / (1 + hs * 0.12));
     const dy = G.angleDiff(this.yaw, want) * Math.min(1, dt * turnRate);
     this.yaw += dy;
     this.anim.turn = G.damp(this.anim.turn, dy / Math.max(dt, 1e-3), 6, dt);

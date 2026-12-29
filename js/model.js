@@ -406,6 +406,11 @@ G.animateRig = function (rig, s, dt) {
   for (const tg of rig.tails) {
     const wag = 0.15 + Math.max(0, a.playfulness) * 0.35 + (s.happy ? 0.35 : 0);
     const base = s.pose === 'shy' ? 0.5 : s.pose === 'proud' ? -0.25 : 0;
+    if (rig.rudder && s.fly) { // в полёте хвост-руль поворачивается и наклоняется вслед за разворотом
+      const tr = s.turn || 0;
+      tg.rotation.y = G.damp(tg.rotation.y, G.clamp(-tr * 0.3, -0.6, 0.6), 6, dt); tg.rotation.z = G.damp(tg.rotation.z, G.clamp(tr * 0.45, -0.8, 0.8), 6, dt); tg.rotation.x = G.damp(tg.rotation.x, -0.05, 4, dt);
+      continue;
+    } else tg.rotation.z = G.damp(tg.rotation.z, 0, 6, dt);
     if (tst === 'swish') { tg.rotation.y = Math.sin(t * 1.4) * 0.45; tg.rotation.x = base - 0.1; }
     else if (tst === 'drag') { tg.rotation.y = Math.sin(ph - 0.8) * 0.2 * mv + Math.sin(t * 0.8) * 0.06; tg.rotation.x = base + 0.2; }
     else if (tst === 'curl') { tg.rotation.y = Math.sin(t * 1.1) * 0.15; tg.rotation.x = base - 0.55; }
