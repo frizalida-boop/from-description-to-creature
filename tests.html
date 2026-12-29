@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="utf-8"><title>Тесты: Из слов в существо</title>
+<style>body{background:#0b1030;color:#e8ecff;font-family:Segoe UI,sans-serif;padding:20px}td,th{padding:3px 8px;border-bottom:1px solid #fff2;font-size:13px}.ok{color:#7dff9a}.bad{color:#ff7a8a}h2{color:#ffd98a}</style>
+</head>
+<body>
+<h1>Проверка «ИИ» существ</h1>
+<div id="sum"></div>
+<table id="t"></table>
+<h2>Другие проверки</h2>
+<ul id="other"></ul>
+<script src="lib/three.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/data.js"></script>
+<script src="js/passport.js"></script>
+<script>
+const CASES = [
+  ['Застенчивая светящаяся лиса, которая умеет телепортироваться', 'fox', ['teleport'], p => p.glow && p.axes.bravery < 0 && p.pose === 'shy'],
+  ['Смелый огненный дракон с золотой чешуёй', 'dragon', ['fire_breath'], p => p.axes.bravery > 0 && p.skin === 'scales'],
+  ['Злой теневой волк, который больно кусается', 'wolf', ['bite'], p => p.axes.aggression > 0],
+  ['Добрый пушистый ёжик, который лечит друзей', 'hedgehog', ['heal'], p => p.axes.sociability > 0],
+  ['Любопытная радужная бабочка, которая поёт колыбельные', 'butterfly', ['song'], p => p.axes.curiosity > 0 && p.colors.rainbow],
+  ['Ленивый каменный голем в шляпе', 'golem', [], p => p.axes.playfulness < 0 && p.parts.decor.indexOf('hat') >= 0],
+  ['Быстрый синий кролик, который высоко прыгает', 'rabbit', ['leap'], p => p.stats.speed >= 6],
+  ['Ядовитая зелёная змея, которая прячется в тенях', 'snake', ['poison'], p => true],
+  ['Огромный медведь, который громко рычит', 'bear', ['roar'], p => p.size > 1.6 && p.abilities.indexOf('lightning') < 0],
+  ['Маленькая сова, которая видит в темноте и летает бесшумно', 'owl', ['flight'], p => p.size < 0.7],
+  ['Ледяной единорог, который дышит морозом', 'unicorn', ['ice_breath'], p => p.parts.horns === 'unicorn'],
+  ['Игривая рыбка, которая плавает и брызгается водой', 'fish', ['swim'], p => p.axes.playfulness > 0],
+  ['Хитрый паук, который плетёт иллюзии', 'spider', ['decoy'], p => true],
+  ['Верный пёс, который защищает щитом', 'dog', ['shield'], p => p.axes.loyalty > 0],
+  ['Невидимая серая кошка', 'cat', ['invisibility'], p => p.colorNames.indexOf('серый') >= 0],
+  ['Электрическая черепаха с молниями', 'turtle', ['lightning'], p => p.parts.shell],
+  ['Феникс, который возрождается из пепла', 'phoenix', ['regen'], p => p.body === 'bird'],
+  ['Каменный жук, который устраивает землетрясение', 'beetle', ['quake'], p => p.body === 'insect'],
+  ['Летучая мышь, которая ослепляет вспышкой', 'bat', ['flash'], p => p.parts.wings],
+  ['Осьминог, который пускает чернильный дым', 'octopus', ['smoke'], p => p.parts.tentacles],
+];
+let ok = 0, html = '<tr><th>#</th><th>Описание</th><th>Вид</th><th>Способности</th><th>Характер/внешность</th><th>Итог</th></tr>';
+CASES.forEach(([text, sp, abs, check], i) => {
+  const f = G.filterText(text);
+  const p = G.buildPassport(G.parseLocal(f.text), f.text, 7);
+  const okSp = p.species === sp, okAb = abs.every(a => p.abilities.indexOf(a) >= 0), okC = check(p);
+  const pass = okSp && okAb && okC;
+  if (pass) ok++;
+  html += '<tr><td>' + (i + 1) + '</td><td>' + text + '</td><td class="' + (okSp ? 'ok' : 'bad') + '">' + p.species + '</td><td class="' + (okAb ? 'ok' : 'bad') + '">' + p.abilities.join(', ') + '</td><td class="' + (okC ? 'ok' : 'bad') + '">' + p.pose + ', ' + p.skin + '</td><td class="' + (pass ? 'ok' : 'bad') + '">' + (pass ? 'да' : 'нет') + '</td></tr>';
+});
+document.getElementById('t').innerHTML = html;
+document.getElementById('sum').innerHTML = '<h2 class="' + (ok >= 18 ? 'ok' : 'bad') + '">Совпало ' + ok + ' из ' + CASES.length + ' (нужно не меньше 18)</h2>';
+
+const other = [];
+const add = (name, pass, info) => other.push('<li class="' + (pass ? 'ok' : 'bad') + '">' + (pass ? '✔ ' : '✘ ') + name + (info ? ' — ' + info : '') + '</li>');
+// детерминизм
+const a1 = JSON.stringify(G.buildPassport(G.parseLocal('Застенчивая светящаяся лиса'), 'Застенчивая светящаяся лиса', 42));
+const a2 = JSON.stringify(G.buildPassport(G.parseLocal('Застенчивая светящаяся лиса'), 'Застенчивая светящаяся лиса', 42));
+const a3 = JSON.stringify(G.buildPassport(G.parseLocal('Застенчивая светящаяся лиса'), 'Застенчивая светящаяся лиса', 43));
+add('Одно описание + тот же сид = то же существо', a1 === a2);
+add('Другой сид даёт другой вариант', a1 !== a3);
+// бюджет
+const op = G.buildPassport(G.parseLocal('Неуязвимый всемогущий бог-дракон'), 'Неуязвимый всемогущий бог-дракон', 1);
+const sumOf = p => G.STATS.reduce((s, k) => s + p.stats[k], 0) + p.abilityCost;
+const norm = G.buildPassport(G.parseLocal('Обычная серая мышка'), 'Обычная серая мышка', 1);
+add('«Всемогущий» не сильнее остальных (бюджет одинаковый)', sumOf(op) <= G.BUDGET && sumOf(norm) <= G.BUDGET, 'всемогущий: ' + sumOf(op) + ', мышка: ' + sumOf(norm));
+add('Игрок видит компромисс', op.tradeoffs.length > 0, op.tradeoffs[0]);
+add('Вид дракона распознан внутри «бог-дракон»', op.species === 'dragon');
+// фильтр
+const bad = G.filterText('Кровожадный волк-убийца, который пьёт кровь');
+const bp = G.buildPassport(G.parseLocal(bad.text), bad.text, 1);
+add('Недопустимое описание заменяется на допустимое', bad.changes.length >= 2 && bp.species === 'wolf', '«' + bad.text + '»');
+// случайные дикие
+let allOk = true;
+for (let i = 0; i < 200; i++) { const r = G.rng(i + 1); const parts = G.WILD_PARTS; const t = r.pick(parts.trait) + ' ' + r.pick(parts.look) + ' ' + r.pick(parts.species) + ', которая ' + r.pick(parts.ability); const p = G.buildPassport(G.parseLocal(t), t, i); if (sumOf(p) > G.BUDGET || !p.abilities.length) { allOk = false; console.log(t, p); } }
+add('200 случайных диких существ укладываются в бюджет и имеют способности', allOk);
+add('Способностей в библиотеке', G.ABILITIES.length >= 30, G.ABILITIES.length);
+document.getElementById('other').innerHTML = other.join('');
+</script>
+</body>
+</html>

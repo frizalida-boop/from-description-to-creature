@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Галерея существ (проверка деталей)</title>
+<style>body{margin:0;background:#0b1020;color:#cfe0ff;font:13px sans-serif}#c{width:100vw;height:100vh;display:block}#info{position:fixed;left:8px;top:6px}</style></head>
+<body><div id="info">Загрузка…</div><canvas id="c"></canvas>
+<script src="lib/three.min.js"></script><script src="lib/GLTFLoader.js"></script><script src="lib/SkeletonUtils.js"></script>
+<script src="js/core.js"></script><script src="js/data.js"></script><script src="js/passport.js"></script>
+<script src="js/model.js"></script><script src="js/assets.js"></script>
+<script>
+const Q = new URLSearchParams(location.search), V = +(Q.get('v') || 0), MV = +(Q.get('m') || 0.6);
+const DESCS = (new URLSearchParams(location.search).get('d') || [
+  'Застенчивая светящаяся лиса', 'Злой теневой волк с рогами', 'Огненный дракон с крыльями', 'Огромный медведь',
+  'Ледяной единорог', 'Сова, которая летает бесшумно', 'Ядовитая зелёная змея', 'Каменный голем',
+  'Хитрый паук', 'Радужная бабочка', 'Игривая рыбка', 'Синий кролик',
+  'Олень с рогами', 'Черепаха', 'Обезьяна', 'Осьминог'].join('|')).split('|');
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+r.outputEncoding = THREE.sRGBEncoding; r.toneMapping = THREE.ACESFilmicToneMapping;
+r.setSize(innerWidth, innerHeight); r.setPixelRatio(devicePixelRatio);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x141c30);
+sc.add(new THREE.HemisphereLight(0x8090c0, 0x202020, 0.9));
+const dl = new THREE.DirectionalLight(0xfff0dd, 1.6); dl.position.set(3, 6, 5); sc.add(dl);
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 200);
+const rigs = [];
+G.Assets.load().then(() => {
+  const cols = +(new URLSearchParams(location.search).get('c') || 4);
+  DESCS.forEach((d, i) => {
+    const res = G.parseLocal(d);
+    const p = G.buildPassport(res, d, 1);
+    const rig = G.buildModel(p);
+    rig.group.position.set((i % cols - (cols - 1) / 2) * 2.6, 0, -Math.floor(i / cols) * 2.6);
+    rig.group.rotation.y = Q.get('side') ? Math.PI / 2 : 0.7; rig.home = rig.group.position.clone();
+    sc.add(rig.group); rigs.push({ rig, p });
+  });
+  const rows = Math.ceil(DESCS.length / cols);
+  if (Q.get('side')) { cam.position.set(0, 1.2, 9 + rows * 3); cam.lookAt(0, 0.6, -rows * 1.1); } else { cam.position.set(0, 5 + rows, 7); cam.lookAt(0, 0.5, -rows * 1.1); }
+  document.getElementById('info').textContent = (G.Assets.ready ? 'Детали Blender: ' + Object.keys(G.Assets.parts).length : 'Детали не загружены') + ' · ' + rigs.map(x => x.p.species + (x.rig.skinned ? '=' + x.rig.npcId : x.rig.fromParts ? '(детали)' : '(проц.)')).join(', ');
+  window.gallery = rigs; window.cam = cam;
+});
+window.showFrames = (fr, w) => { let d = document.getElementById('strip'); if (!d) { d = document.createElement('div'); d.id = 'strip'; d.style.cssText = 'position:fixed;inset:0;background:#141c30;display:flex;flex-wrap:wrap;z-index:9'; document.body.appendChild(d); } d.innerHTML = ''; fr.forEach(u => { const i = new Image(); i.src = u; i.style.cssText = 'width:' + (w || 50) + '%;object-fit:cover'; d.appendChild(i); }); };
+window.snap = () => document.getElementById('c').toDataURL('image/jpeg', 0.7);
+let last = performance.now(), T = 0;
+window.step = function (dt, extra) {
+  T += dt;
+  rigs.forEach(({ rig, p }) => {
+    if (V) { const h = rig.group.rotation.y; rig.group.position.x = rig.home.x + ((Math.sin(h) * V * T) % 4); }
+    G.animateRig(rig, Object.assign({ time: T, phase: T * 6, move: MV, spd: V, pose: p.pose, axes: p.axes, look: 0, attack: 0 }, extra || {}), dt);
+  });
+  r.render(sc, cam);
+};
+(function loop(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  window.step(dt); requestAnimationFrame(loop);
+})(last);
+</script></body></html>

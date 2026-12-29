@@ -1,0 +1,695 @@
+// Существо: статы, движение, бой, способности, статусы и поведение диких.
+'use strict';
+
+G.Creature = function (game, passport, opts) {
+  opts = opts || {};
+  this.game = game;
+  this.p = passport;
+  this.isPlayer = !!opts.player;
+  this.level = opts.level || 1;
+  this.xp = 0;
+  this.alloc = {}; G.STATS.forEach(s => { this.alloc[s] = 0; });
+  if (opts.alloc) Object.assign(this.alloc, opts.alloc);
+  this.abilities = (opts.abilities || passport.abilities).slice();
+  this.equipped = (opts.equipped || this.abilities.slice(0, 3)).slice();
+  while (this.equipped.length < 3) this.equipped.push(null);
+
+  this.rig = G.buildModel(passport);
+  game.scene.add(this.rig.group);
+  this.pos = new THREE.Vector3(opts.x || 0, 0, opts.z || 0);
+  this.pos.y = G.heightAt(this.pos.x, this.pos.z);
+  this.vel = new THREE.Vector3();
+  this.yaw = opts.yaw || 0;
+  this.onGround = true;
+  this.cds = {};
+  this.attackCd = 0;
+  this.attackT = 0;
+  this.status = { stun: 0, slow: 0, burn: 0, poison: 0, fear: 0, root: 0, sleep: 0 };
+  this.buff = { stealth: 0, fly: 0, swim: 0, def: 0, thorns: 0, poisonTouch: 0, regen: 0, aura: 0, untarget: 0, orbs: 0 };
+  this.anim = { phase: 0, look: 0, lookT: 0, time: Math.random() * 10, idleT: 0, idleNext: 4 + Math.random() * 5, land: 0, turn: 0 };
+  this.act = null; // текущая анимация действия {type, t, dur}
+  this.flashT = 0;
+  this.dead = false;
+  this.lastHitBy = null;
+  this.moveAmount = 0;
+
+  if (!this.isPlayer) {
+    const r = G.rng(G.hash(passport.text + '#wild#' + passport.seed));
+    // Дикие растут в уровне: очки распределяются по желаниям паспорта.
+    const pts = (this.level - 1) * 3;
+    for (let i = 0; i < pts; i++) {
+      const order = G.STATS.slice().sort((a, b) => passport.stats[b] - passport.stats[a]);
+      const s = r.chance(0.6) ? order[Math.floor(r() * 3)] : r.pick(G.STATS);
+      this.alloc[s]++;
+    }
+    this.wild = {
+      friend: opts.friend || 0, isFriend: !!opts.isFriend, hostile: false, state: 'wander',
+      home: { x: this.pos.x, z: this.pos.z }, think: r() * 0.3, target: null, wanderTo: null,
+      lostT: 0, fleeFrom: null, abilityT: 2 + r() * 3, petCd: 0, escapedMsg: false, helpT: 0, r,
+    };
+  }
+  this.hp = this.maxHp();
+  this.en = this.maxEn();
+  this.place();
+};
+
+const C = G.Creature.prototype;
+
+C.stat = function (s) { return this.p.stats[s] + this.alloc[s]; };
+C.maxHp = function () { return Math.round(60 + this.stat('health') * 14); };
+C.maxEn = function () { return Math.round(50 + this.stat('energy') * 10); };
+C.speed = function () { return 3.0 + this.stat('speed') * 0.48 + (this.p.size > 1.2 ? 0.4 : 0); };
+C.atk = function () { return 4 + this.stat('attack') * 2.2; };
+C.defMult = function () { return 1 - Math.min(0.6, this.stat('defense') * 0.045); };
+C.hasLight = function () { return this.p.glow || this.buff.aura > 0 || this.p.element === 'fire'; };
+C.forward = function () { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); };
+C.title = function () { return this.p.name + ' (' + this.p.speciesName + ')'; };
+C.isFriendly = function () { return this.isPlayer || (this.wild && this.wild.isFriend); };
+
+C.place = function () {
+  const g = this.rig.group;
+  g.position.copy(this.pos);
+  g.rotation.y = this.yaw;
+};
+
+// Кто враг для этого существа.
+C.enemies = function () {
+  const game = this.game;
+  if (this.isFriendly()) {
+    return game.wilds.filter(w => !w.dead && !w.wild.isFriend && (this.isPlayer || w.wild.hostile || w.wild.target === game.player || w === game.player.combatTarget));
+  }
+  const list = [];
+  if (!game.player.dead) list.push(game.player);
+  game.wilds.forEach(w => { if (w.wild.isFriend && !w.dead) list.push(w); });
+  return list;
+};
+
+C.damage = function (amount, from, opt) {
+  opt = opt || {};
+  if (this.dead || this.buff.untarget > 0) return 0;
+  let dmg = amount * this.defMult();
+  if (this.buff.def > 0) dmg *= 0.35;
+  dmg = Math.max(1, Math.round(dmg));
+  this.hp -= dmg;
+  this.flashT = 0.12;
+  this.status.sleep = 0;
+  this.lastHitBy = from;
+  const game = this.game;
+  game.fx.text(this.pos.clone().add(new THREE.Vector3(0, this.rig.height + 0.5, 0)), '-' + dmg, this.isPlayer ? '#ff8a8a' : '#ffffff');
+  game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, this.rig.height * 0.6, 0)), opt.color || 0xffffff, 8, 4);
+  G.Audio.play(this.isPlayer ? 'hurt' : 'hit', 1 / Math.sqrt(this.p.size));
+  if (from && from.pos && opt.knock !== 0) {
+    const d = this.pos.clone().sub(from.pos); d.y = 0; d.normalize();
+    const k = (opt.knock || 3) / Math.max(0.6, this.p.size);
+    this.vel.x += d.x * k; this.vel.z += d.z * k; if (this.onGround) this.vel.y = 2.5;
+  }
+  if (this.buff.thorns > 0 && from && from.damage && !opt.reflected) from.damage(dmg * 0.5, this, { reflected: true, color: 0x9acd32, knock: 1 });
+  if (from && from.buff && from.buff.poisonTouch > 0) this.status.poison = Math.max(this.status.poison, 4);
+  if (this.wild) this.onHurt(from);
+  if (this.isPlayer && from && from.wild) this.combatTarget = from;
+  if (from && from.isPlayer && this.wild) from.combatTarget = this;
+  if (this.hp <= 0) { this.hp = 0; this.game.onDefeated(this, from); }
+  return dmg;
+};
+
+C.heal = function (amount) {
+  if (this.dead) return;
+  const h = Math.min(this.maxHp() - this.hp, Math.round(amount));
+  if (h <= 0) return;
+  this.hp += h;
+  this.game.fx.text(this.pos.clone().add(new THREE.Vector3(0, this.rig.height + 0.5, 0)), '+' + h, '#7dff9a');
+};
+
+C.applyStatus = function (st, dur, src) {
+  if (!st || this.dead) return;
+  if (st === 'knock') return; // отбрасывание делает damage
+  if (st === 'burn') { this.status.burn = Math.max(this.status.burn, dur || 3); this.burnFrom = src; return; }
+  if (st === 'fear') { this.status.fear = Math.max(this.status.fear, dur || 4); this.fearFrom = src; if (this.wild) { this.wild.state = 'flee'; this.wild.fleeFrom = src; } return; }
+  if (st === 'sleep') { this.status.sleep = Math.max(this.status.sleep, dur || 4); return; }
+  this.status[st] = Math.max(this.status[st] || 0, dur || 2);
+};
+
+// Атака в упор
+C.meleeAttack = function (mult, wide) {
+  if (this.attackCd > 0 || this.dead || this.status.stun > 0 || this.status.sleep > 0) return false;
+  // в полёте атака — пикирование вниз с ударом при касании земли
+  if (this.buff.fly > 0 && this.pos.y - G.heightAt(this.pos.x, this.pos.z) > 2) {
+    this.attackCd = 0.9; this.diveT = 0.7; this.leapSlam = true;
+    this.vel.y = -18; this.vel.addScaledVector(this.forward(), 6);
+    this.playAct('dive', 0.7); G.Audio.play('swing');
+    return true;
+  }
+  this.attackCd = 0.55 + (this.isPlayer ? 0 : 0.7);
+  this.attackT = 0.001;
+  G.Audio.play('swing');
+  const fwd = this.forward();
+  const range = 1.3 + this.rig.radius * 1.3;
+  const cosLim = wide ? -0.1 : 0.35;
+  let hitAny = false;
+  for (const e of this.enemies().concat(this.game.decoys.filter(d => d.owner !== this && !this.isFriendly()))) {
+    const d = e.pos.clone().sub(this.pos); d.y = 0;
+    const dist = d.length() - (e.rig ? e.rig.radius : 0.5);
+    if (dist > range) continue;
+    if (Math.abs(e.pos.y - this.pos.y) > 1.2 + this.rig.height * 0.6 + (e.rig ? e.rig.height * 0.6 : 0.5)) continue;
+    d.normalize();
+    if (d.dot(fwd) < cosLim) continue;
+    if (e.isDecoy) { e.life = 0; hitAny = true; continue; }
+    e.damage(this.atk() * (mult || 1) * (0.9 + Math.random() * 0.2), this, { knock: 3 });
+    hitAny = true;
+  }
+  if (this.isPlayer && !hitAny) this.game.fx.swoosh(this);
+  return true;
+};
+
+// ---------- Способности ----------
+C.canUse = function (id) {
+  const a = G.ABILITY_BY_ID[id];
+  return a && !(this.cds[id] > 0) && this.en >= a.energy && !this.dead && this.status.stun <= 0 && this.status.sleep <= 0;
+};
+
+C.useAbility = function (id) {
+  if (!id) return false;
+  const a = G.ABILITY_BY_ID[id];
+  if (a && a.kind === 'fly' && this.buff.fly > 0) { this.endFlight(); return true; }
+  if (!this.canUse(id)) {
+    if (this.isPlayer && a) this.game.ui.toast(this.cds[id] > 0 ? a.name + ': перезарядка' : 'Мало энергии', 'warn', 0.8);
+    return false;
+  }
+  this.en -= a.energy;
+  this.cds[id] = a.cd;
+  const game = this.game, fx = game.fx, P = a.p;
+  const fwd = this.forward();
+  const center = this.pos.clone().add(new THREE.Vector3(0, this.rig.height * 0.5, 0));
+  const enemiesNear = (rad, from) => this.enemies().filter(e => e.pos.distanceTo(from || this.pos) < rad + e.rig.radius);
+  G.Audio.play(a.kind === 'blink' || a.kind === 'shadowStep' ? 'blink' : a.kind === 'heal' ? 'heal' : a.id === 'roar' ? 'roar' : a.id === 'fire_breath' ? 'fire' : 'ability');
+  if (a.kind === 'strike' || a.kind === 'drain') this.attackT = 0.001;
+  this.playAct(G.ACT_BY_KIND[a.kind] === 'roar?' ? (a.id === 'roar' || a.id === 'sonic' ? 'roar' : a.id === 'quake' || a.id === 'stomp' ? 'stomp' : 'cast') : G.ACT_BY_KIND[a.kind] || 'cast');
+  switch (a.kind) {
+    case 'blink': case 'shadowStep': {
+      fx.burst(center, a.color, 18, 5);
+      let dir = fwd;
+      if (!this.isPlayer && this.wild.state === 'flee' && this.wild.fleeFrom) { dir = this.pos.clone().sub(this.wild.fleeFrom.pos); dir.y = 0; dir.normalize(); }
+      const to = this.pos.clone().addScaledVector(dir, P.dist);
+      game.world.collide(to, this.rig.radius);
+      this.pos.x = to.x; this.pos.z = to.z;
+      this.pos.y = Math.max(this.pos.y, G.heightAt(to.x, to.z));
+      fx.burst(this.pos.clone().add(new THREE.Vector3(0, this.rig.height * 0.5, 0)), a.color, 18, 5);
+      if (a.kind === 'shadowStep') this.buff.stealth = Math.max(this.buff.stealth, P.dur);
+      break;
+    }
+    case 'dash': {
+      const start = this.pos.clone();
+      this.vel.addScaledVector(fwd, P.dist * 3.2);
+      this.dashT = 0.3;
+      fx.trail(this, a.color);
+      setTimeout(() => { enemiesNear(2.5).forEach(e => e.damage(this.atk() * P.dmg, this, { knock: 4 })); }, 150);
+      break;
+    }
+    case 'fly':
+      this.buff.fly = this.isPlayer ? P.dur : 6 + this.wild.r() * 9;
+      this.vel.y = 8; this.onGround = false; this.diveT = 0;
+      fx.burst(this.pos.clone(), a.color, 16, 4); fx.ring(this.pos, a.color, 3);
+      if (this.isPlayer && !this.game.flyHint) { this.game.flyHint = true; this.game.ui.toast('Полёт: пробел — выше, Shift — ниже, атака — пикирование. Нажми способность ещё раз, чтобы приземлиться.', 'info', 6); }
+      break;
+    case 'drain': {
+      let dealt = 0;
+      const fwd2 = fwd, range = 1.6 + this.rig.radius * 1.3;
+      this.enemies().forEach(e => {
+        const d = e.pos.clone().sub(this.pos); d.y = 0;
+        if (d.length() - e.rig.radius > range || d.normalize().dot(fwd2) < 0.3) return;
+        dealt += e.damage(this.atk() * P.mult, this, { color: a.color, knock: 2 });
+      });
+      if (dealt > 0) { this.heal(dealt * P.heal); fx.burst(center, a.color, 14, 2); }
+      break;
+    }
+    case 'beam': {
+      const from = this.pos.clone().add(new THREE.Vector3(0, this.rig.height * 0.6, 0));
+      let dir = fwd.clone();
+      const aim = this.isPlayer ? game.aimTarget(this, P.range) : this.wild.target;
+      if (aim) { dir = aim.pos.clone().add(new THREE.Vector3(0, aim.rig.height * 0.5, 0)).sub(from).normalize(); this.yaw = Math.atan2(dir.x, dir.z); }
+      fx.beam(from, from.clone().addScaledVector(dir, P.range), a.color);
+      this.enemies().forEach(e => {
+        const v = e.pos.clone().add(new THREE.Vector3(0, e.rig.height * 0.5, 0)).sub(from);
+        const along = v.dot(dir);
+        if (along < 0 || along > P.range) return;
+        if (v.addScaledVector(dir, -along).length() > 0.8 + e.rig.radius) return;
+        e.damage(this.atk() * P.dmg, this, { color: a.color, knock: 2 });
+      });
+      break;
+    }
+    case 'meteor': {
+      const aim = this.isPlayer ? game.aimTarget(this, 20) : this.wild.target;
+      const at = aim ? aim.pos.clone() : this.pos.clone().addScaledVector(fwd, 8);
+      at.y = G.heightAt(at.x, at.z);
+      fx.meteor(at, a.color, P.delay);
+      setTimeout(() => {
+        if (this.dead && !this.isPlayer) return;
+        fx.ring(at, a.color, P.radius); fx.burst(at.clone().add(new THREE.Vector3(0, 0.5, 0)), a.color, 30, 8);
+        G.Audio.play('fire');
+        this.enemies().forEach(e => { if (e.pos.distanceTo(at) < P.radius + e.rig.radius) { e.damage(this.atk() * P.dmg, this, { color: a.color, knock: 5 }); e.applyStatus(P.status, 3, this); } });
+      }, P.delay * 1000);
+      break;
+    }
+    case 'spin': {
+      fx.ring(this.pos, a.color, P.radius); fx.swoosh(this);
+      setTimeout(() => enemiesNear(P.radius).forEach(e => e.damage(this.atk() * P.dmg, this, { knock: 5 })), 200);
+      break;
+    }
+    case 'swim': this.buff.swim = P.dur; fx.ring(this.pos, a.color, 3); break;
+    case 'cone': {
+      fx.cone(this, a.color, P.range);
+      this.enemies().forEach(e => {
+        const d = e.pos.clone().sub(this.pos); d.y = 0;
+        const dist = d.length();
+        if (dist > P.range + e.rig.radius) return;
+        if (d.normalize().dot(fwd) < 0.55) return;
+        e.damage(this.atk() * P.dmg, this, { color: a.color, knock: P.status === 'knock' ? 7 : 2 });
+        e.applyStatus(P.status, P.status === 'slow' ? 4 : 3, this);
+      });
+      break;
+    }
+    case 'aura': this.buff.aura = P.dur; fx.ring(this.pos, a.color, 6); break;
+    case 'stealth': this.buff.stealth = P.dur; fx.burst(center, a.color, 16, 3); break;
+    case 'poison': this.buff.poisonTouch = P.dur; fx.burst(center, a.color, 12, 3); break;
+    case 'heal': {
+      this.heal(this.maxHp() * P.amount);
+      const allies = this.isFriendly() ? [game.player].concat(game.wilds.filter(w => w.wild.isFriend)) : game.wilds.filter(w => !w.wild.isFriend);
+      allies.forEach(al => { if (al !== this && al.pos.distanceTo(this.pos) < 8) al.heal(al.maxHp() * P.amount * 0.6); });
+      fx.ring(this.pos, a.color, 8); fx.burst(center, a.color, 20, 3);
+      break;
+    }
+    case 'projectile': {
+      let target = null;
+      if (this.isPlayer) target = game.aimTarget(this, 25);
+      else target = this.wild.target;
+      game.spawnProjectile(this, target, a, P);
+      break;
+    }
+    case 'aoe': {
+      fx.ring(this.pos, a.color, P.radius);
+      fx.burst(center, a.color, 24, 7);
+      enemiesNear(P.radius).forEach(e => {
+        if (P.dmg > 0) e.damage(this.atk() * P.dmg, this, { color: a.color, knock: P.status === 'knock' ? 8 : 1.5 });
+        e.applyStatus(P.status, P.dur || (P.status === 'stun' ? 2 : P.status === 'fear' ? 5 : P.status === 'sleep' ? 5 : 3), this);
+      });
+      break;
+    }
+    case 'buffDef': this.buff.def = P.dur; fx.ring(this.pos, a.color, 2.5); break;
+    case 'untarget': this.buff.untarget = P.dur; fx.burst(this.pos.clone(), 0x9a7a5a, 20, 4); break;
+    case 'leap': {
+      this.vel.y = P.power; this.onGround = false; this.leapSlam = true;
+      this.vel.addScaledVector(fwd, 5);
+      break;
+    }
+    case 'thorns': this.buff.thorns = P.dur; fx.burst(center, a.color, 14, 3); break;
+    case 'charm': {
+      const t = this.isPlayer ? game.nearestWild(this.pos, 10, w => !w.wild.isFriend) : null;
+      if (t) { game.addFriendship(t, P.amount, 'charm'); t.wild.hostile = false; t.status.fear = 0; fx.hearts(t); }
+      else if (this.isPlayer) { game.ui.toast('Рядом никого нет', 'warn', 1); this.cds[id] = 1; this.en += a.energy; }
+      if (!this.isPlayer && this.wild.target) this.wild.target.status.slow = 2;
+      break;
+    }
+    case 'strike': this.attackCd = 0; this.meleeAttack(P.mult, P.wide); break;
+    case 'regen': this.buff.regen = P.dur; this.regenRate = P.perSec; fx.ring(this.pos, a.color, 3); break;
+    case 'decoy': game.spawnDecoy(this, P.dur); this.buff.stealth = Math.max(this.buff.stealth, 3); break;
+    case 'orbs': this.buff.orbs = P.dur; fx.orbs(this, a.color, P.dur); break;
+    case 'smoke': game.spawnSmoke(this, P.dur, P.radius); this.buff.stealth = Math.max(this.buff.stealth, P.dur * 0.6); break;
+  }
+  return true;
+};
+
+// Анимации действий: какая поза у какого типа способности
+G.ACT_BY_KIND = { cone: 'breath', projectile: 'shoot', beam: 'shoot', aoe: 'roar?', heal: 'cast', aura: 'cast', regen: 'cast', buffDef: 'brace', thorns: 'brace',
+  poison: 'cast', stealth: 'cast', orbs: 'cast', charm: 'cast', decoy: 'cast', smoke: 'cast', meteor: 'cast', swim: 'cast', blink: 'blink', shadowStep: 'blink',
+  strike: 'lunge', drain: 'lunge', dash: 'lunge', spin: 'spin', untarget: 'dig', leap: 'jump', fly: 'takeoff' };
+G.ACT_DUR = { breath: 0.9, shoot: 0.5, roar: 1.0, stomp: 0.8, cast: 0.9, brace: 0.7, blink: 0.4, lunge: 0.45, spin: 0.6, dig: 0.8, jump: 0.5, takeoff: 0.6, dive: 0.7 };
+C.playAct = function (type, dur) { this.act = { type, t: 0, dur: dur || G.ACT_DUR[type] || 0.8 }; this.anim.idleT = 0; this.idleAct = null; };
+C.endFlight = function () {
+  if (this.buff.fly <= 0) return;
+  this.buff.fly = 0; this.diveT = 0;
+  if (this.isPlayer) this.game.ui.toast('Приземление', 'info', 1);
+};
+
+// ---------- Обновление (общая физика) ----------
+C.updateCommon = function (dt, wantDir, speedMul) {
+  const game = this.game;
+  for (const k in this.cds) if (this.cds[k] > 0) this.cds[k] -= dt;
+  for (const k in this.status) if (this.status[k] > 0) this.status[k] -= dt;
+  for (const k in this.buff) if (this.buff[k] > 0) this.buff[k] -= dt;
+  if (this.attackCd > 0) this.attackCd -= dt;
+  if (this.attackT > 0) { this.attackT += dt * 3.5; if (this.attackT >= 1) this.attackT = 0; }
+  if (this.buff.fly > 0) this.en = Math.max(0, this.en - dt * 1.2);
+  else this.en = Math.min(this.maxEn(), this.en + dt * (5 + this.stat('energy') * 0.6) * (this.isPlayer && this.scared ? 0.5 : 1));
+  if (this.buff.fly > 0 && (this.en <= 0 || this.status.stun > 0 || this.status.sleep > 0 || this.buff.fly <= dt)) this.endFlight();
+  if (this.status.burn > 0) { this.dotT = (this.dotT || 0) + dt; if (this.dotT > 0.7) { this.dotT = 0; this.damage(3 + (this.burnFrom ? this.burnFrom.atk() * 0.25 : 2), this.burnFrom, { color: 0xff6a1a, knock: 0 }); } }
+  if (this.status.poison > 0) { this.dotP = (this.dotP || 0) + dt; if (this.dotP > 0.9) { this.dotP = 0; this.damage(2 + this.level, this.lastHitBy, { color: 0x8cff4a, knock: 0 }); } }
+  if (this.buff.regen > 0) this.hp = Math.min(this.maxHp(), this.hp + this.maxHp() * (this.regenRate || 0.05) * dt);
+  if (this.dead) return;
+
+  const water = this.pos.y < G.WATER_Y - 0.25;
+  let sp = this.speed() * (speedMul == null ? 1 : speedMul);
+  if (this.status.slow > 0) sp *= 0.45;
+  if (water && this.p.body !== 'fish') sp *= (this.buff.swim > 0 || this.abilities.indexOf('swim') >= 0) ? 1.5 : 0.55;
+  else if (this.buff.swim > 0) sp *= 1.15;
+  const flying = this.buff.fly > 0;
+  if (flying) sp *= 1.7;
+  if (this.status.stun > 0 || this.status.root > 0 || this.status.sleep > 0 || this.buff.untarget > 0) sp = 0;
+
+  const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
+  const accel = flying ? 3.5 : this.onGround ? 12 : 4;
+  this.vel.x = G.damp(this.vel.x, target.x, this.dashT > 0 ? 1 : accel, dt);
+  this.vel.z = G.damp(this.vel.z, target.z, this.dashT > 0 ? 1 : accel, dt);
+  if (this.dashT > 0) this.dashT -= dt;
+
+  // гравитация
+  const ground = G.heightAt(this.pos.x, this.pos.z);
+  const floor = this.p.body === 'fish' || water ? Math.max(ground, Math.min(G.WATER_Y - 0.5, ground + 99)) : ground;
+  if (flying) {
+    let vy;
+    if (this.isPlayer) vy = (wantDir.y || 0) * 7;
+    else { const tg = this.flyTarget != null ? this.flyTarget : ground + 5 + Math.sin(this.anim.time * 0.7) * 1.5; vy = G.clamp((tg - this.pos.y) * 1.2, -6, 6); }
+    if (this.pos.y > ground + 40) vy = Math.min(vy, 0);
+    if (this.diveT > 0) this.diveT -= dt;
+    else this.vel.y = G.damp(this.vel.y, vy + Math.sin(this.anim.time * 2.4) * 0.35, 3, dt);
+  } else this.vel.y -= 22 * dt;
+  const wasAir = !this.onGround, vyBefore = this.vel.y;
+  this.pos.addScaledVector(this.vel, dt);
+  const fl = water && this.p.body !== 'fish' ? Math.max(ground, G.WATER_Y - 0.6 * this.p.size) : ground;
+  if (this.pos.y <= fl) {
+    if (!this.onGround && this.leapSlam) {
+      this.leapSlam = false;
+      game.fx.ring(this.pos, 0xffffff, 4);
+      this.enemies().forEach(e => { if (e.pos.distanceTo(this.pos) < 4) e.damage(this.atk() * 0.9, this, { knock: 5 }); });
+    }
+    this.pos.y = fl; this.vel.y = Math.max(0, this.vel.y); this.onGround = true;
+    if (wasAir && vyBefore < -6) this.anim.land = Math.min(1, -vyBefore / 16);
+    if (flying && this.isPlayer && wantDir.y < 0) this.endFlight();
+  } else this.onGround = this.pos.y - fl < 0.05;
+  if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, this.rig.radius * 0.8);
+
+  // поворот по движению
+  const hs = Math.hypot(this.vel.x, this.vel.z);
+  this.moveAmount = G.clamp(hs / Math.max(1, this.speed()), 0, 1.3);
+  if (hs > 0.3 && this.status.stun <= 0 && (!this.faceLock || this.faceLock <= 0)) {
+    const want = Math.atan2(this.vel.x, this.vel.z);
+    const dy = G.angleDiff(this.yaw, want) * Math.min(1, dt * (flying ? 4 : 10));
+    this.yaw += dy;
+    this.anim.turn = G.damp(this.anim.turn, dy / Math.max(dt, 1e-3), 6, dt);
+  } else this.anim.turn = G.damp(this.anim.turn, 0, 6, dt);
+  {
+  }
+  if (this.faceLock > 0) this.faceLock -= dt;
+
+  // анимация
+  this.anim.time += dt;
+  this.anim.phase += dt * (4 + this.speed() * 1.1) * this.moveAmount / Math.max(0.6, Math.sqrt(this.p.size));
+  // оглядывание: застенчивые и любопытные крутят головой
+  this.anim.lookT -= dt;
+  if (this.anim.lookT <= 0) {
+    const shy = this.p.axes.bravery < -0.3, cur = this.p.axes.curiosity > 0.3;
+    this.anim.lookT = shy ? 0.8 + Math.random() * 1.2 : cur ? 1.2 + Math.random() * 2 : 2.5 + Math.random() * 3;
+    this.anim.lookTo = (shy || cur) ? (Math.random() - 0.5) * 1.6 : (Math.random() - 0.5) * 0.5;
+  }
+  this.anim.look = this.anim.lookTo || 0;
+  // действие и бездействие
+  if (this.act) { this.act.t += dt / this.act.dur; if (this.act.t >= 1) this.act = null; }
+  if (this.anim.land > 0) this.anim.land = Math.max(0, this.anim.land - dt * 3);
+  const still = this.moveAmount < 0.08 && this.onGround && !this.act && this.status.sleep <= 0;
+  if (!still) { this.anim.idleT = 0; if (this.idleAct && this.moveAmount > 0.15) this.idleAct = null; }
+  else if (!this.idleAct) {
+    this.anim.idleT += dt;
+    if (this.anim.idleT > this.anim.idleNext) {
+      this.anim.idleT = 0; this.anim.idleNext = 5 + Math.random() * 6;
+      const legs = this.rig.body === 'quadruped' || this.rig.body === 'biped';
+      const list = legs ? ['sniff', 'shake', 'stretch', 'sit'] : ['sniff', 'shake'];
+      if (this.p.axes.playfulness > 0.3) list.push('hop');
+      const type = list[Math.floor(Math.random() * list.length)];
+      this.idleAct = { type, t: 0, dur: { sniff: 1.6, shake: 0.9, stretch: 1.8, sit: 5, hop: 0.7 }[type] };
+    }
+  }
+  if (this.idleAct) { this.idleAct.t += dt / this.idleAct.dur; if (this.idleAct.t >= 1) this.idleAct = null; }
+  G.animateRig(this.rig, {
+    phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
+    air: !this.onGround, glide: flying && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
+    act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0,
+    happy: this.wild && this.wild.isFriend, spd: hs,
+  }, dt);
+
+  // визуальные эффекты состояний
+  if (this.flashT > 0) { this.flashT -= dt; G.rigFlash(this.rig, 0xffffff, this.flashT > 0 ? 1.4 : 0); }
+  const hidden = this.buff.stealth > 0 || this.buff.untarget > 0;
+  if (hidden !== this._hidden) { this._hidden = hidden; G.rigOpacity(this.rig, hidden ? (this.isPlayer || this.isFriendly() ? 0.35 : 0.12) : 1); }
+  if (this.buff.untarget > 0) this.rig.group.position.y = this.pos.y - 0.6 * this.p.size; else this.rig.group.position.copy(this.pos);
+  this.rig.group.position.x = this.pos.x; this.rig.group.position.z = this.pos.z;
+  if (this.buff.untarget <= 0) this.rig.group.position.y = this.pos.y;
+  this.rig.group.rotation.y = this.yaw;
+  if (this.status.stun > 0 && !this._stars) { this._stars = true; game.fx.stars(this, this.status.stun); }
+  if (this.status.stun <= 0) this._stars = false;
+};
+
+// ---------- Поведение диких ----------
+C.onHurt = function (from) {
+  const w = this.wild;
+  if (!from) return;
+  if (w.isFriend) { if (from !== this.game.player && from.wild) { w.state = 'attack'; w.target = from; } return; }
+  if (from === this.game.player || (from.wild && from.wild.isFriend)) {
+    if (w.friend > 0 && from === this.game.player) { w.friend = 0; }
+    const a = this.p.axes;
+    const brave = a.bravery + a.aggression * 0.6 + (this.hp / this.maxHp() - 0.5);
+    w.hostile = true; w.lostT = 0;
+    if (brave > -0.2) { w.state = 'attack'; w.target = from; }
+    else { w.state = 'flee'; w.fleeFrom = from; }
+  } else if (from.wild) {
+    w.state = this.p.axes.bravery > 0 ? 'attack' : 'flee';
+    w.target = from; w.fleeFrom = from;
+  }
+};
+
+C.updateWild = function (dt) {
+  const game = this.game, w = this.wild, a = this.p.axes, player = game.player;
+  if (this.dead) { this.updateCommon(dt, { x: 0, z: 0 }); return; }
+  w.think -= dt;
+  w.abilityT -= dt;
+  if (w.petCd > 0) w.petCd -= dt;
+  const dP = G.dist2(this.pos.x, this.pos.z, player.pos.x, player.pos.z);
+
+  if (w.think <= 0) { w.think = 0.25 + w.r() * 0.15; this.decide(dP); }
+
+  // движение по состоянию
+  let dir = { x: 0, z: 0 }, mul = 0.45;
+  const towards = (tx, tz, stopAt) => {
+    const dx = tx - this.pos.x, dz = tz - this.pos.z, d = Math.hypot(dx, dz);
+    if (d < (stopAt || 0.5)) return false;
+    dir = { x: dx / d, z: dz / d }; return true;
+  };
+  const away = (tx, tz) => { const dx = this.pos.x - tx, dz = this.pos.z - tz, d = Math.hypot(dx, dz) || 1; dir = { x: dx / d, z: dz / d }; };
+  this.crouch = false;
+  switch (w.state) {
+    case 'wander':
+      if (!w.wanderTo || G.dist2(this.pos.x, this.pos.z, w.wanderTo.x, w.wanderTo.z) < 1.5) {
+        w.wanderWait = (w.wanderWait || 0) - dt;
+        if (w.wanderWait <= 0) {
+          const ang = w.r() * Math.PI * 2, rad = 3 + w.r() * 10;
+          let cx = w.home.x, cz = w.home.z;
+          const flock = game.flockCenter(this);
+          if (flock) { cx = (cx + flock.x * 2) / 3; cz = (cz + flock.z * 2) / 3; }
+          w.wanderTo = { x: cx + Math.cos(ang) * rad, z: cz + Math.sin(ang) * rad };
+          if (G.heightAt(w.wanderTo.x, w.wanderTo.z) < G.WATER_Y && this.p.body !== 'fish' && this.abilities.indexOf('swim') < 0) w.wanderTo = { x: w.home.x, z: w.home.z };
+          w.wanderWait = 1 + w.r() * 3 * (1 - Math.max(0, a.playfulness));
+        }
+      } else towards(w.wanderTo.x, w.wanderTo.z);
+      mul = 0.35 + Math.max(0, a.playfulness) * 0.25;
+      if (a.bravery < -0.3) this.crouch = true;
+      if (w.abilityT <= 0 && this.buff.fly <= 0 && w.r() < 0.25) this.aiAbility(['fly']);
+      break;
+    case 'watch':
+      this.faceTo(player.pos, dt);
+      break;
+    case 'approach': {
+      const stop = 2.6 + this.rig.radius + player.rig.radius - (w.friend > 30 ? 0.8 : 0);
+      if (!towards(player.pos.x, player.pos.z, stop)) this.faceTo(player.pos, dt);
+      mul = a.bravery < -0.2 ? 0.3 : 0.5;
+      this.crouch = a.bravery < -0.2;
+      break;
+    }
+    case 'follow': {
+      const stop = 3 + this.rig.radius + player.rig.radius;
+      if (!towards(player.pos.x - Math.sin(player.yaw) * 2, player.pos.z - Math.cos(player.yaw) * 2, stop)) this.faceTo(player.pos, dt);
+      mul = dP > 12 ? 1.1 : 0.7;
+      if (dP > 45) { const s = game.findLand(player.pos.x - 3, player.pos.z - 3); this.pos.set(s.x, G.heightAt(s.x, s.z), s.z); }
+      break;
+    }
+    case 'flee': {
+      const src = w.fleeFrom || player;
+      if (src && src.pos) away(src.pos.x, src.pos.z);
+      // не убегаем в воду и за край мира
+      const nx = this.pos.x + dir.x * 3, nz = this.pos.z + dir.z * 3;
+      if ((G.inWater(nx, nz) && this.p.body !== 'fish') || Math.hypot(nx, nz) > G.WORLD_R - 4) dir = { x: -dir.z, z: dir.x };
+      mul = 1.05;
+      if (w.abilityT <= 0) this.aiAbility(['blink', 'shadowStep', 'dash', 'stealth', 'smoke', 'untarget', 'decoy', 'fly', 'leap', 'aoe']);
+      break;
+    }
+    case 'avoidFire': {
+      const f = game.world.nearestFire(this.pos.x, this.pos.z);
+      if (f) away(f.f.x, f.f.z);
+      mul = 0.8;
+      break;
+    }
+    case 'attack': {
+      const t = w.target;
+      if (!t || t.dead) { w.state = 'wander'; break; }
+      const reach = 1.1 + this.rig.radius * 1.3 + t.rig.radius;
+      const d = G.dist2(this.pos.x, this.pos.z, t.pos.x, t.pos.z);
+      if (d > reach * 0.85) towards(t.pos.x, t.pos.z, reach * 0.8);
+      else {
+        this.faceTo(t.pos, dt);
+        if (this.attackCd <= 0 && !this.windup) { this.windup = 0.4; this.attackT = 0.001; }
+      }
+      mul = 1.0;
+      if (w.abilityT <= 0) {
+        if (this.hp < this.maxHp() * 0.45) this.aiAbility(['heal', 'regen', 'buffDef']);
+        else if (d < 9) this.aiAbility(['cone', 'projectile', 'aoe', 'strike', 'dash', 'poison', 'orbs', 'leap', 'thorns', 'buffDef', 'charm', 'drain', 'beam', 'meteor', 'spin']);
+      }
+      break;
+    }
+    case 'hunt': {
+      const t = w.target;
+      if (!t || t.dead) { w.state = 'wander'; break; }
+      towards(t.pos.x, t.pos.z, 1 + this.rig.radius + t.rig.radius);
+      mul = 0.85;
+      if (G.dist2(this.pos.x, this.pos.z, t.pos.x, t.pos.z) < 1.6 + this.rig.radius + t.rig.radius && this.attackCd <= 0) {
+        this.faceTo(t.pos, dt);
+        this.attackCd = 2.2; this.attackT = 0.001;
+        t.damage(this.atk() * 0.4, this, { knock: 3 });
+      }
+      break;
+    }
+    case 'sleep': break;
+  }
+  if (this.windup > 0) {
+    this.windup -= dt; dir = { x: 0, z: 0 };
+    if (this.windup <= 0) { this.windup = 0; this.attackCd = 0; this.meleeAttack(1); }
+  }
+  if (this.status.fear > 0 && this.fearFrom) { away(this.fearFrom.pos.x, this.fearFrom.pos.z); mul = 1.1; }
+  if (this.status.sleep > 0) dir = { x: 0, z: 0 };
+  this.flyTarget = w.state === 'attack' && w.target && w.target.pos ? w.target.pos.y + 0.8 : null;
+  this.updateCommon(dt, dir, mul);
+};
+
+C.faceTo = function (p, dt) {
+  const want = Math.atan2(p.x - this.pos.x, p.z - this.pos.z);
+  this.yaw += G.angleDiff(this.yaw, want) * Math.min(1, dt * 8);
+  this.faceLock = 0.2;
+};
+
+C.aiAbility = function (kinds) {
+  this.wild.abilityT = 2.5 + this.wild.r() * 3;
+  const opts = this.equipped.filter(id => id && kinds.indexOf(G.ABILITY_BY_ID[id].kind) >= 0 && this.canUse(id));
+  if (!opts.length) return;
+  const id = opts[Math.floor(this.wild.r() * opts.length)];
+  const t = this.wild.target;
+  if (t) this.yaw = Math.atan2(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
+  this.useAbility(id);
+};
+
+// Решение раз в ~0.3 с: что делать, исходя из характера.
+C.decide = function (dP) {
+  const game = this.game, w = this.wild, a = this.p.axes, player = game.player, world = game.world;
+  if (this.status.sleep > 0) return;
+
+  // Друг: следует за игроком и помогает в бою.
+  if (w.isFriend) {
+    const enemy = player.combatTarget && !player.combatTarget.dead && player.combatTarget.wild && !player.combatTarget.wild.isFriend ? player.combatTarget : null;
+    if (enemy && G.dist2(enemy.pos.x, enemy.pos.z, player.pos.x, player.pos.z) < 16) {
+      if (w.state !== 'attack') {
+        w.helpT -= 0.3;
+        if (w.helpT <= 0) {
+          w.helpT = 3;
+          // иногда помогает: чаще, если верный и смелый
+          if (w.r() < 0.35 + Math.max(0, a.loyalty) * 0.4 + Math.max(0, a.bravery) * 0.2) {
+            w.state = 'attack'; w.target = enemy;
+            game.ui.toast(this.p.name + ' помогает в бою!', 'good', 1.5);
+          }
+        }
+      }
+    } else if (w.state === 'attack' && (!w.target || w.target.dead || !w.target.wild || !w.target.wild.hostile)) w.state = 'follow';
+    if (w.state !== 'attack') w.state = 'follow';
+    return;
+  }
+
+  // Страхи: огонь (для лесных), испуг.
+  if (this.status.fear > 0) { w.state = 'flee'; return; }
+  const fire = world.nearestFire(this.pos.x, this.pos.z);
+  if (fire && fire.d < 7 && this.p.element !== 'fire' && this.p.tags.indexOf('fire') < 0) { w.state = 'avoidFire'; return; }
+
+  // Убегаем, если ранены и не храбры.
+  if (w.state === 'attack' && this.hp < this.maxHp() * 0.28 && a.bravery < 0.5) {
+    w.state = 'flee'; w.fleeFrom = w.target;
+    game.ui.toastNear(this, this.p.name + ' убегает!');
+    return;
+  }
+
+  // Видимость игрока
+  const pl = player;
+  let R = 15 * (1 - pl.stat('stealth') * 0.04) * (pl.crouch ? 0.55 : 1);
+  if (pl.hasLight() && a.curiosity > 0.2) R *= 1.5; // светящихся замечают издалека
+  if (!this.hasLight() && world.lightAt(this.pos.x, this.pos.z) < 0.15) R *= 0.8;
+  const decoy = game.decoys.find(d => d.owner === pl && d.pos.distanceTo(this.pos) < R);
+  const visible = !pl.dead && dP < R && pl.buff.stealth <= 0 && pl.buff.untarget <= 0 && !game.inSmoke(pl.pos);
+
+  // Враждебные: преследуют или теряют.
+  if (w.hostile) {
+    if (decoy && (w.state === 'attack')) { w.target = decoy; return; }
+    if (visible && dP < R * 1.8) { w.lostT = 0; if (w.state !== 'flee') { w.state = 'attack'; w.target = pl; } return; }
+    w.lostT += 0.3;
+    if (w.lostT > 5) {
+      w.hostile = false; w.state = 'wander'; w.target = null;
+      if (!w.escapedMsg && dP > 12) { w.escapedMsg = true; game.onEscaped(this); }
+    }
+    return;
+  }
+  if (w.state === 'flee' && w.fleeFrom && w.fleeFrom !== pl) {
+    if (w.fleeFrom.dead || w.fleeFrom.pos.distanceTo(this.pos) > 14) w.state = 'wander'; else return;
+  }
+  if (w.state === 'attack' && w.target && w.target !== pl && !w.target.dead) return; // драка с другим диким
+
+  // Хищники охотятся на мелких, мелкие убегают.
+  if (a.aggression > 0.4 && w.r() < 0.05 && w.state === 'wander') {
+    const prey = game.wilds.find(o => o !== this && !o.dead && !o.wild.isFriend && o.p.size < this.p.size * 0.7 && o.pos.distanceTo(this.pos) < 14);
+    if (prey) { w.state = 'hunt'; w.target = prey; prey.wild.state = 'flee'; prey.wild.fleeFrom = this; return; }
+  }
+  if (w.state === 'hunt') { if (!w.target || w.target.dead || w.target.pos.distanceTo(this.pos) > 20 || w.r() < 0.02) { w.state = 'wander'; w.target = null; } else if (!visible) return; }
+
+  if (visible) {
+    const scary = pl.p.size > this.p.size * 1.5 || (pl.lastAttackT != null && game.time - pl.lastAttackT < 4 && dP < 12);
+    const moving = pl.moveAmount > 0.6 && !pl.crouch;
+    const nearHome = G.dist2(pl.pos.x, pl.pos.z, w.home.x, w.home.z) < 7;
+    // агрессивные нападают (или защищают территорию)
+    if (w.friend < 40 && ((a.aggression > 0.35 && a.bravery > -0.35 && !(scary && a.bravery < 0.3)) || (a.aggression > 0.05 && nearHome && dP < 6))) {
+      w.hostile = true; w.state = 'attack'; w.target = pl; w.lostT = 0;
+      game.ui.toastNear(this, this.p.name + ' нападает!', 'bad');
+      return;
+    }
+    // застенчивые убегают
+    const shyDist = pl.crouch ? 2.5 : 4 + (-a.bravery) * 5;
+    if (a.bravery < -0.25 && w.friend < 30 && (scary || moving || dP < shyDist)) { w.state = 'flee'; w.fleeFrom = pl; return; }
+    // любопытные и общительные подходят
+    if (a.curiosity > 0.2 || a.sociability > 0.35 || w.friend > 20 || (pl.hasLight() && a.curiosity > 0)) { w.state = 'approach'; return; }
+    if (dP < 8) { w.state = 'watch'; return; }
+    w.state = 'wander';
+    return;
+  }
+  if (w.state === 'flee' && dP > R * 1.3) w.state = 'wander';
+  if (w.state === 'approach' || w.state === 'watch' || w.state === 'avoidFire') w.state = 'wander';
+  // Без света в темноте неуютно: тянутся к свету.
+  if (w.state === 'wander' && !this.hasLight() && world.lightAt(this.pos.x, this.pos.z) < 0.1 && w.r() < 0.1) {
+    const L = world.nearestLight(this.pos.x, this.pos.z);
+    if (L) { w.home = { x: L.x + (w.r() - 0.5) * 8, z: L.z + (w.r() - 0.5) * 8 }; }
+  }
+};
+
+C.dispose = function () {
+  this.game.scene.remove(this.rig.group);
+  this.rig.group.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  this.rig.mats.forEach(m => m.dispose());
+};

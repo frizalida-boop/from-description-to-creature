@@ -1,0 +1,595 @@
+// Мир из пяти зон: Тёмный лес, Зеркальное озеро, Туманные горы, Грибная долина, Древние руины.
+// Рельеф и расстановка — здесь; модели деревьев, камней, грибов и руин — из Blender (assets/map.glb).
+// Без map.glb мир собирается из простых фигур.
+'use strict';
+
+G.WORLD_R = 200;
+G.WATER_Y = -3.2;
+
+G.ZONES = {
+  forest:    { name: 'Тёмный лес',       x: -15,  z: 15,   ground: [0x12302a, 0x1c3f24], species: ['лиса', 'волк', 'олень', 'сова', 'ёжик', 'рысь', 'кролик', 'медведь', 'единорог', 'кошка'] },
+  lake:      { name: 'Зеркальное озеро', x: 118,  z: -12,  ground: [0x1d3a32, 0x2c3e34], species: ['рыба', 'лягушка', 'черепаха', 'змея', 'осьминог', 'птица', 'ящерица'] },
+  mountains: { name: 'Туманные горы',    x: 5,    z: -140, ground: [0x2a3038, 0x343a44], species: ['голем', 'дракон', 'медведь', 'птица', 'феникс', 'волк', 'ящерица'] },
+  mushroom:  { name: 'Грибная долина',   x: -125, z: 80,   ground: [0x231a33, 0x2d2440], species: ['бабочка', 'паук', 'гном', 'жук', 'гусеница', 'лягушка', 'мышь'] },
+  ruins:     { name: 'Древние руины',    x: 80,   z: 125,  ground: [0x2c2c24, 0x37352a], species: ['летучая мышь', 'кошка', 'ящерица', 'обезьянка', 'змея', 'голем', 'феникс'] },
+};
+G.LAKE = { x: 118, z: -12, r: 48 };
+G.Ponds = [G.LAKE, { x: -40, z: 70, r: 11 }, { x: -150, z: 40, r: 9 }, { x: 30, z: 60, r: 8 }];
+
+const smooth = (e0, e1, x) => { const t = G.clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+
+// Ближайшая зона (с искажением границ шумом) и веса для плавных переходов.
+G.zoneWeights = function (x, z) {
+  const wx = x + (G.noise2(x * 0.012 + 3, z * 0.012) - 0.5) * 50, wz = z + (G.noise2(x * 0.012, z * 0.012 + 7) - 0.5) * 50;
+  const out = {}; let sum = 0;
+  for (const k in G.ZONES) { const Z = G.ZONES[k]; const d = Math.hypot(wx - Z.x, wz - Z.z); const w = 1 / Math.pow(d + 8, 4); out[k] = w; sum += w; }
+  for (const k in out) out[k] /= sum;
+  return out;
+};
+G.zoneAt = function (x, z) {
+  const w = G.zoneWeights(x, z); let best = 'forest', bw = -1;
+  for (const k in w) if (w[k] > bw) { bw = w[k]; best = k; }
+  return best;
+};
+
+G.heightAt = function (x, z) {
+  const w = G.zoneWeights(x, z);
+  let h = (G.noise2(x * 0.014 + 50, z * 0.014 + 50) - 0.5) * 9 + (G.noise2(x * 0.06, z * 0.06) - 0.5) * 1.8;
+  // горы: хребты
+  const dm = Math.hypot(x - G.ZONES.mountains.x, z - G.ZONES.mountains.z);
+  const mk = smooth(110, 25, dm);
+  if (mk > 0) {
+    const ridge = 1 - Math.abs(G.noise2(x * 0.02 + 11, z * 0.02 + 5) * 2 - 1);
+    h += mk * (10 + ridge * ridge * 26 + G.noise2(x * 0.05, z * 0.05) * 6);
+  }
+  // грибная долина: широкая чаша
+  const dv = Math.hypot(x - G.ZONES.mushroom.x, z - G.ZONES.mushroom.z);
+  h -= smooth(70, 20, dv) * 3.5;
+  // руины: выровненное плато с террасами
+  const rk = w.ruins;
+  if (rk > 0.3) { const target = 1.5 + Math.round((G.noise2(x * 0.03, z * 0.03) - 0.5) * 3) * 1.2; h = G.lerp(h, target, smooth(0.3, 0.7, rk)); }
+  // поляна старта
+  const d0 = Math.hypot(x, z);
+  h *= smooth(4, 18, d0);
+  // озёра
+  for (const p of G.Ponds) {
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < p.r) { const k = 1 - d / p.r; h -= k * k * (3 - 2 * k) * (p === G.LAKE ? 11 : 7); }
+  }
+  // островок посреди озера
+  const di = Math.hypot(x - (G.LAKE.x + 8), z - (G.LAKE.z + 6));
+  if (di < 7) h += smooth(7, 2, di) * 8;
+  // край мира — холмы
+  if (d0 > G.WORLD_R - 22) { const k = (d0 - (G.WORLD_R - 22)) / 22; h += k * k * 20; }
+  return h;
+};
+G.inWater = (x, z) => G.heightAt(x, z) < G.WATER_Y - 0.3;
+
+// ---------- Библиотека моделей (instancing) ----------
+// prop = { parts: [{ geo, mat, name }], collide, glow, berries, height }
+G.PropLib = function () {
+  this.props = {};
+  const root = G.Assets && G.Assets.map;
+  if (root) {
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      const m = /^prop__(.+)$/.exec(o.name);
+      if (!m) return;
+      const inv = new THREE.Matrix4().copy(o.matrixWorld).invert();
+      const byMat = {};
+      o.traverse((c) => {
+        if (!c.isMesh) return;
+        const g = c.geometry.clone();
+        g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld));
+        const key = c.material.name;
+        (byMat[key] = byMat[key] || { mat: c.material, geos: [] }).geos.push(g);
+      });
+      const parts = Object.keys(byMat).map(k => ({ name: k, mat: this.fixMat(byMat[k].mat), geo: G.mergeGeos(byMat[k].geos) }));
+      const ud = o.userData || {};
+      const box = new THREE.Box3(); parts.forEach(p => { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox); });
+      this.props[m[1]] = { parts, collide: +ud.collide || 0, glow: !!ud.glow, berries: !!ud.berries, height: box.max.y, camR: box.max.y > 3 ? Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z) * 0.7 : 0, tris: parts.reduce((s, p) => s + (p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3, 0) };
+    });
+  }
+  this.fromBlender = Object.keys(this.props).length > 0;
+};
+G.PropLib.prototype.fixMat = function (m) {
+  const n = m.name;
+  if (n === 'cap') return new THREE.MeshBasicMaterial({ color: 0xffffff, map: m.map || null, name: 'cap' });
+  if (n === 'crystal') { m.emissiveIntensity = 1.3; m.transparent = true; m.opacity = 0.85; }
+  if (n === 'reed' || n === 'leaves' || n === 'berrybush') m.side = THREE.DoubleSide;
+  return m;
+};
+G.PropLib.prototype.has = function (n) { return !!this.props[n]; };
+
+// Простые фигуры, если моделей из Blender нет.
+G.PropLib.prototype.fallback = function (name) {
+  const S = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, flatShading: true, roughness: 0.9 }, o || {}));
+  const tr = (g, y) => { g.translate(0, y, 0); return g; };
+  const make = (list, extra) => Object.assign({ parts: list.map(([geo, mat, n]) => ({ geo, mat, name: n || '' })), collide: 0, height: 3 }, extra || {});
+  let p;
+  if (/^pine/.test(name)) p = make([[tr(new THREE.CylinderGeometry(0.2, 0.3, 2.4, 5), 1.2), S(0x3a2a26)], [tr(new THREE.ConeGeometry(1.8, 4.5, 6), 4.5), S(0x1d4a4a)], [tr(new THREE.ConeGeometry(1.2, 3, 6), 6.5), S(0x234f3a)]], { collide: 0.45, height: 8 });
+  else if (/oak|deadtree/.test(name)) p = make([[tr(new THREE.CylinderGeometry(0.3, 0.45, 4, 6), 2), S(0x3a2a26)], [tr(new THREE.IcosahedronGeometry(2.5, 0), 5.5), S(0x24503a)]], { collide: 0.55, height: 8 });
+  else if (/rock|cliff/.test(name)) p = make([[tr(new THREE.DodecahedronGeometry(/cliff/.test(name) ? 3.5 : 1, 0), 0.3), S(0x55607a)]], { collide: /cliff/.test(name) ? 3 : 0.85 });
+  else if (/mushroom/.test(name)) { const k = /king/.test(name) ? 4 : /giant/.test(name) ? 2.5 : 0.6; p = make([[tr(new THREE.CylinderGeometry(0.15 * k, 0.2 * k, k * 1.4, 6), k * 0.7), S(0xd8e6e0)], [tr(new THREE.SphereGeometry(0.6 * k, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), k * 1.4), new THREE.MeshBasicMaterial({ color: 0xffffff }), 'cap']], { glow: true, collide: k > 1 ? 0.3 * k : 0 }); }
+  else if (/crystal/.test(name)) { const k = /moon/.test(name) ? 3 : 1; p = make([[tr(new THREE.OctahedronGeometry(k, 0).scale(0.6, 2, 0.6), k * 1.8), S(0x9fd8ff, { emissive: 0x4fa8ff, emissiveIntensity: 1, transparent: true, opacity: 0.85 }), 'crystal']], { collide: 0.8 * k }); }
+  else if (/column|statue|stone_ring/.test(name)) p = make([[tr(new THREE.BoxGeometry(0.9, /broken|fallen/.test(name) ? 1.8 : 4, 0.9), /broken|fallen/.test(name) ? 0.9 : 2), S(0x6a7088)]], { collide: 0.6 });
+  else if (/wall|arch/.test(name)) p = make([[tr(new THREE.BoxGeometry(4, 2, 0.6), 1), S(0x5a5a60)]], { collide: 1.6 });
+  else if (name === 'bush') p = make([[tr(new THREE.IcosahedronGeometry(0.7, 0).scale(1, 0.75, 1), 0.45), S(0x2a6a3a)]], { berries: true });
+  else if (name === 'reeds' || name === 'fern') p = make([[tr(new THREE.ConeGeometry(0.3, 1.2, 4), 0.6), S(0x2a4a2a)]]);
+  else if (name === 'lily') p = make([[new THREE.CircleGeometry(0.5, 8).rotateX(-Math.PI / 2), S(0x24503a)]]);
+  else p = make([[tr(new THREE.BoxGeometry(1, 1, 1), 0.5), S(0x777777)]]);
+  p.fallback = true;
+  return p;
+};
+G.PropLib.prototype.get = function (n) { return this.props[n] || (this.props[n] = this.fallback(n)); };
+
+// ---------- Мир ----------
+G.World = function (scene, quality) {
+  this.scene = scene;
+  this.quality = quality;
+  const r = G.rng(424242);
+  this.colliders = [];
+  this.grid = new Map();
+  this.time = 0;
+  this.lib = new G.PropLib();
+  this.chunks = [];
+  this.halos = [];
+
+  // ---------- Небо, туман, свет ----------
+  scene.background = new THREE.Color(0x070d22);
+  scene.fog = new THREE.FogExp2(0x0b1733, quality === 'low' ? 0.024 : 0.019);
+  this.hemi = new THREE.HemisphereLight(0x5a6cb8, 0x14201c, 0.5);
+  scene.add(this.hemi);
+  this.moon = new THREE.DirectionalLight(0xaabfff, 0.55);
+  this.moon.position.set(-30, 60, -20);
+  if (quality === 'high') {
+    this.moon.castShadow = true;
+    this.moon.shadow.mapSize.set(1024, 1024);
+    const sc = this.moon.shadow.camera; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 10; sc.far = 160;
+  }
+  scene.add(this.moon); scene.add(this.moon.target);
+
+  const starGeo = new THREE.BufferGeometry();
+  const sp = [];
+  for (let i = 0; i < 900; i++) {
+    const th = r() * Math.PI * 2, ph = r() * 0.45 * Math.PI;
+    sp.push(Math.cos(th) * Math.cos(ph) * 450, Math.sin(ph) * 450 + 20, Math.sin(th) * Math.cos(ph) * 450);
+  }
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  this.stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 1.6, sizeAttenuation: false, fog: false }));
+  scene.add(this.stars);
+  const moonSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: G.glowTexture(), color: 0xdfe8ff, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, transparent: true }));
+  moonSpr.scale.set(70, 70, 1); moonSpr.position.set(-150, 160, -100);
+  scene.add(moonSpr);
+  this.moonSpr = moonSpr;
+  this.sunSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: G.glowTexture(), color: 0xffd8a0, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, transparent: true }));
+  this.sunSpr.scale.set(110, 110, 1); scene.add(this.sunSpr);
+  this.dayTime = 0.8; // 0..1: 0.25 — полдень, 0.75 — полночь
+  this.daylight = 0;
+
+  // ---------- Рельеф ----------
+  const SIZE = G.WORLD_R * 2 + 40, SEG = quality === 'low' ? 150 : quality === 'high' ? 260 : 210;
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const cols = [];
+  const cT = new THREE.Color(), cZ = new THREE.Color(), cA = new THREE.Color(), cB = new THREE.Color();
+  const cSand = new THREE.Color(0x3d3c30), cRock = new THREE.Color(0x3c4250), cSnow = new THREE.Color(0x8a93a8);
+  const uvs = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const h = G.heightAt(x, z);
+    pos.setY(i, h);
+    uvs.setXY(i, x / 6, z / 6);
+    const w = G.zoneWeights(x, z);
+    const n = G.noise2(x * 0.05 + 9, z * 0.05 + 3);
+    cT.setRGB(0, 0, 0);
+    for (const k in w) { const Z = G.ZONES[k]; cA.set(Z.ground[0]); cB.set(Z.ground[1]); cZ.copy(cA).lerp(cB, n); cT.r += cZ.r * w[k]; cT.g += cZ.g * w[k]; cT.b += cZ.b * w[k]; }
+    if (h < G.WATER_Y + 0.8) cT.lerp(cSand, 0.75);
+    if (h > 9) cT.lerp(cRock, G.clamp((h - 9) / 6, 0, 0.85));
+    if (h > 22) cT.lerp(cSnow, G.clamp((h - 22) / 5, 0, 0.9));
+    cols.push(cT.r, cT.g, cT.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+  const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, map: G.groundTexture() }));
+  ground.receiveShadow = quality === 'high';
+  scene.add(ground);
+
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE, 1, 1), new THREE.MeshStandardMaterial({ color: 0x123f5c, transparent: true, opacity: 0.8, roughness: 0.08, metalness: 0.5, emissive: 0x06203a, emissiveIntensity: 0.6 }));
+  water.rotation.x = -Math.PI / 2; water.position.y = G.WATER_Y;
+  scene.add(water);
+  this.water = water;
+
+  // ---------- Расстановка ----------
+  const placed = {}; // prop -> [{x,y,z,s,rot,col}]
+  const put = (name, x, z, s, extra) => {
+    const y = G.heightAt(x, z) + ((extra && extra.dy) || 0);
+    (placed[name] = placed[name] || []).push(Object.assign({ x, y, z, s, rot: r() * Math.PI * 2 }, extra || {}));
+    const P = this.lib.get(name);
+    if (P.collide && !(extra && extra.noCollide)) this.addCollider(x, z, P.collide * s, (P.camR || 0) * s);
+  };
+  const free = (x, z, rad) => { const cx = Math.floor(x / 8), cz = Math.floor(z / 8); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const a = this.grid.get((cx + i) + ',' + (cz + j)); if (a) for (const c of a) if (Math.hypot(c.x - x, c.z - z) < c.r + rad) return false; } return true; };
+  const dry = (x, z, m) => G.heightAt(x, z) > G.WATER_Y + (m == null ? 0.4 : m);
+  const inside = (x, z, m) => Math.hypot(x, z) < G.WORLD_R - (m || 6);
+  const rnd = () => { const x = r.range(-G.WORLD_R, G.WORLD_R), z = r.range(-G.WORLD_R, G.WORLD_R); return { x, z, zone: G.zoneAt(x, z) }; };
+
+  this.landmarks = [];
+  this.clusters = []; // светлые места
+  this.fires = [];
+  this.bushes = [];
+  const haloMat = (col, op) => new THREE.SpriteMaterial({ map: G.glowTexture(), color: col, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: op || 0.35 });
+  const halo = (x, y, z, col, sx, sy, op) => { const h = new THREE.Sprite(haloMat(col, op)); h.scale.set(sx, sy, 1); h.position.set(x, y, z); scene.add(h); this.halos.push(h); return h; };
+
+  // Достопримечательности — сначала, чтобы вокруг было свободно.
+  const lm = (name, zone, x, z, build) => { this.landmarks.push({ name, zone, x, z, r: 10 }); build(x, z); };
+  lm('Древний дуб', 'forest', -48, 38, (x, z) => { put('ancient_oak', x, z, 1.4); this.clusters.push({ x, z, color: 0xbfff7f, r: 12 }); for (let i = 0; i < 14; i++) { const a = i * 0.45; halo(x + Math.cos(a) * 7, G.heightAt(x, z) + 9 + Math.sin(i) * 3, z + Math.sin(a) * 7, 0xbfff7f, 1.4, 1.4, 0.8); } });
+  lm('Каменный круг', 'forest', 38, 42, (x, z) => { for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2; put('stone_ring_stone', x + Math.cos(a) * 6, z + Math.sin(a) * 6, r.range(0.9, 1.3), { rot: -a }); } halo(x, G.heightAt(x, z) + 0.6, z, 0x9a7bff, 8, 8, 0.5); this.clusters.push({ x, z, color: 0x9a7bff, r: 9 }); });
+  lm('Поляна колокольчиков', 'forest', -35, -42, (x, z) => { this.bellGlade = { x, z }; this.clusters.push({ x, z, color: 0x7fb8ff, r: 10 }); });
+  lm('Звёздное озеро', 'lake', G.LAKE.x - 10, G.LAKE.z - 8, (x, z) => { for (let i = 0; i < 30; i++) halo(x + r.range(-25, 25), G.WATER_Y + 0.4 + r.range(0, 2), z + r.range(-25, 25), 0xfff7c0, 0.7, 0.7, 0.8); put('oak_1', G.LAKE.x + 8, G.LAKE.z + 6, 1.2); });
+  lm('Лунный кристалл', 'mountains', 12, -150, (x, z) => { put('moon_crystal', x, z, 1.3); halo(x, G.heightAt(x, z) + 5, z, 0x7fc8ff, 22, 22, 0.6); this.clusters.push({ x, z, color: 0x7fc8ff, r: 14 }); });
+  lm('Туманный перевал', 'mountains', -62, -118, (x, z) => { for (let i = 0; i < 5; i++) put(i % 2 ? 'cliff_1' : 'cliff_0', x + Math.cos(i * 1.3) * 10, z + Math.sin(i * 1.3) * 10, r.range(1, 1.6)); });
+  lm('Грибной король', 'mushroom', -128, 82, (x, z) => { put('mushroom_king', x, z, 1.2, { col: 0xff5ae0 }); halo(x, G.heightAt(x, z) + 9, z, 0xff5ae0, 26, 18, 0.5); this.clusters.push({ x, z, color: 0xff5ae0, r: 16 }); });
+  lm('Храм луны', 'ruins', 82, 128, (x, z) => {
+    put('statue', x, z, 1.3, { rot: Math.PI });
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; put(i % 3 === 2 ? 'column_broken' : 'column', x + Math.cos(a) * 9, z + Math.sin(a) * 9, 1.1); }
+    put('arch', x, z - 14, 1.2, { rot: 0 });
+    halo(x, G.heightAt(x, z) + 2.5, z + 1.2, 0x9fd8ff, 8, 8, 0.6); this.clusters.push({ x, z, color: 0x9fd8ff, r: 12 });
+  });
+  lm('Упавшие колонны', 'ruins', 125, 92, (x, z) => { for (let i = 0; i < 6; i++) put(i % 2 ? 'column_fallen' : 'column_broken', x + r.range(-8, 8), z + r.range(-8, 8), r.range(0.9, 1.3)); put('wall', x + 6, z - 6, 1.2); });
+
+  // Костры (по одному на зону)
+  const flameMat = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff6a10, emissiveIntensity: 1.6, flatShading: true, transparent: true, opacity: 0.9 });
+  for (const [fx, fz] of [[-22, -18], [70, 25], [8, -100], [-95, 55], [55, 100]]) {
+    if (!dry(fx, fz)) continue;
+    const g = new THREE.Group();
+    g.position.set(fx, G.heightAt(fx, fz), fz);
+    for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25, 0), new THREE.MeshStandardMaterial({ color: 0x555566, flatShading: true })); st.position.set(Math.cos(a) * 0.8, 0.1, Math.sin(a) * 0.8); g.add(st); }
+    const flames = [];
+    for (let i = 0; i < 3; i++) { const fl = new THREE.Mesh(new THREE.ConeGeometry(0.35 - i * 0.08, 1.2 - i * 0.2, 5), flameMat); fl.position.set((i - 1) * 0.15, 0.55, (i % 2) * 0.1); g.add(fl); flames.push(fl); }
+    const L = quality === 'low' ? null : new THREE.PointLight(0xff8a3a, 2.2, 14, 1.5);
+    if (L) { L.position.set(0, 1.4, 0); g.add(L); }
+    const hs = new THREE.Sprite(haloMat(0xff8a3a, 0.6)); hs.scale.set(6, 6, 1); hs.position.y = 1; g.add(hs);
+    scene.add(g);
+    this.fires.push({ x: fx, z: fz, flames, light: L });
+    this.addCollider(fx, fz, 0.9);
+  }
+
+  // Грибные поляны (свет)
+  const glowCols = { forest: [0x3ff7ff, 0x9dff4a, 0x8a7bff], mushroom: [0xff5ae0, 0xffb43a, 0x3ff7ff, 0xb070ff], lake: [0x3ff7ff], ruins: [0x9dff4a, 0xffb43a], mountains: [0x8a7bff] };
+  const clusterN = { forest: 22, mushroom: 34, lake: 6, ruins: 7, mountains: 5 };
+  for (const zk in clusterN) {
+    let n = 0, tries = 0;
+    while (n < clusterN[zk] && tries++ < 3000) {
+      const p = rnd();
+      if (p.zone !== zk || !dry(p.x, p.z) || !inside(p.x, p.z, 12) || Math.hypot(p.x, p.z) < 10) continue;
+      if (this.clusters.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 16)) continue;
+      const col = r.pick(glowCols[zk]);
+      this.clusters.push({ x: p.x, z: p.z, color: col, r: 9 });
+      for (let k = 0; k < 7; k++) { const x = p.x + r.range(-4, 4), z = p.z + r.range(-4, 4); put('mushroom_' + r.int(0, 2), x, z, r.range(0.8, 1.8), { col: new THREE.Color(col).offsetHSL(r.range(-0.04, 0.04), 0, r.range(-0.1, 0.05)).getHex() }); }
+      if (zk === 'mushroom') put('giant_mushroom_' + r.int(0, 1), p.x + r.range(-3, 3), p.z + r.range(-3, 3), r.range(0.8, 1.4), { col });
+      halo(p.x, G.heightAt(p.x, p.z) + 1.5, p.z, col, 10, 6);
+      n++;
+    }
+  }
+  this.clusters.push({ x: 5, z: 6, color: 0x3ff7ff, r: 9 });
+  for (let k = 0; k < 7; k++) put('mushroom_' + (k % 3), 5 + r.range(-4, 4), 6 + r.range(-4, 4), r.range(0.8, 1.6), { col: 0x3ff7ff });
+  halo(5, 1.5, 6, 0x3ff7ff, 10, 6);
+  // гигантские грибы по долине
+  for (let i = 0, t = 0; i < 40 && t < 3000; t++) { const p = rnd(); if (p.zone !== 'mushroom' || !dry(p.x, p.z) || !inside(p.x, p.z, 10) || !free(p.x, p.z, 3)) continue; put('giant_mushroom_' + r.int(0, 1), p.x, p.z, r.range(0.7, 1.5), { col: r.pick(glowCols.mushroom) }); i++; }
+
+  // Деревья и всё остальное по зонам: [prop, плотность на 1000 м², масштаб]
+  const flora = {
+    forest: [['pine_0', 9, 0.8, 1.4], ['pine_1', 6, 0.8, 1.3], ['pine_2', 6, 0.8, 1.4], ['oak_0', 2, 0.8, 1.3], ['oak_1', 1.5, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
+    lake: [['oak_0', 2.5, 0.8, 1.3], ['oak_1', 2, 0.8, 1.3], ['pine_2', 2, 0.8, 1.3], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
+    mountains: [['pine_snow', 6, 0.8, 1.4], ['pine_2', 3, 0.7, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
+    mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
+    ruins: [['column', 0.6, 0.9, 1.2], ['column_broken', 1.2, 0.8, 1.3], ['column_fallen', 0.8, 0.8, 1.2], ['wall', 0.6, 0.9, 1.3], ['arch', 0.15, 1, 1.2], ['deadtree_0', 1, 0.8, 1.2], ['oak_0', 1, 0.8, 1.1], ['rock_1', 1.5, 0.5, 1.3], ['fern', 4, 0.6, 1.2]],
+  };
+  const qk = quality === 'low' ? 0.6 : quality === 'high' ? 1.15 : 1;
+  const area = Math.PI * G.WORLD_R * G.WORLD_R / 1000;
+  const zoneShare = { forest: 0.32, lake: 0.15, mountains: 0.2, mushroom: 0.16, ruins: 0.17 };
+  for (const zk in flora) {
+    for (const [name, dens, s0, s1] of flora[zk]) {
+      const want = Math.round(dens * area * zoneShare[zk] * qk);
+      const big = this.lib.get(name).collide || 0;
+      for (let i = 0, t = 0; i < want && t < want * 12; t++) {
+        const p = rnd();
+        if (p.zone !== zk || !inside(p.x, p.z, big > 2 ? -4 : 2) || Math.hypot(p.x, p.z) < 11) continue;
+        if (!dry(p.x, p.z, 0.6)) continue;
+        if (big && !free(p.x, p.z, big * 0.8)) continue;
+        if (this.landmarks.some(l => Math.hypot(l.x - p.x, l.z - p.z) < 9)) continue;
+        put(name, p.x, p.z, r.range(s0, s1));
+        i++;
+      }
+    }
+  }
+  // камыш и кувшинки у воды
+  for (let i = 0, t = 0; i < 260 * qk && t < 20000; t++) {
+    const p = rnd(); const h = G.heightAt(p.x, p.z);
+    if (h > G.WATER_Y - 0.6 && h < G.WATER_Y + 0.7 && inside(p.x, p.z)) { put('reeds', p.x, p.z, r.range(0.8, 1.4)); i++; }
+  }
+  for (let i = 0, t = 0; i < 120 * qk && t < 20000; t++) {
+    const p = rnd(); const h = G.heightAt(p.x, p.z);
+    if (h < G.WATER_Y - 0.8 && h > G.WATER_Y - 5 && inside(p.x, p.z)) { put('lily', p.x, p.z, r.range(0.6, 1.3), { y: G.WATER_Y + 0.02, noCollide: true }); i++; }
+  }
+  placed.lily && placed.lily.forEach(l => { l.y = G.WATER_Y + 0.03; });
+
+  // Ягодные кусты (еда)
+  const bushZones = { forest: 26, lake: 12, mushroom: 12, ruins: 8, mountains: 6 };
+  const berryGeo = new THREE.IcosahedronGeometry(0.12, 0);
+  const berryMat = new THREE.MeshStandardMaterial({ color: 0xff3a6a, emissive: 0xff2a5a, emissiveIntensity: 0.6, flatShading: true });
+  const addBush = (x, z) => {
+    put('bush', x, z, 1, { rot: 0 });
+    const y = G.heightAt(x, z), berries = [];
+    for (let k = 0; k < 3; k++) { const a = k * 2.1; berries.push(new THREE.Vector3(x + Math.cos(a) * 0.6, y + 0.65 + (k % 2) * 0.2, z + Math.sin(a) * 0.6)); }
+    this.bushes.push({ x, z, berries, count: 3, timer: 0 });
+  };
+  for (const zk in bushZones) for (let i = 0, t = 0; i < bushZones[zk] && t < 3000; t++) { const p = rnd(); if (p.zone !== zk || !dry(p.x, p.z) || !inside(p.x, p.z, 10) || !free(p.x, p.z, 1)) continue; addBush(p.x, p.z); i++; }
+  addBush(4, -5); addBush(-6, 3);
+  this.berryIM = new THREE.InstancedMesh(berryGeo, berryMat, this.bushes.length * 3);
+  this.berryIM.frustumCulled = false;
+  this.bushes.forEach((bu, i) => { bu.index = i; this.setBerries(bu); });
+  scene.add(this.berryIM);
+
+  // Светящиеся цветы (без моделей, мелочь)
+  const flowers = [];
+  for (let i = 0; i < 1400 * qk; i++) {
+    const p = rnd();
+    if (!dry(p.x, p.z) || !inside(p.x, p.z) || p.zone === 'mountains' || p.zone === 'ruins') continue;
+    flowers.push(p);
+  }
+  if (this.bellGlade) for (let i = 0; i < 90; i++) { const a = r() * 6.28, d = r() * 8; flowers.push({ x: this.bellGlade.x + Math.cos(a) * d, z: this.bellGlade.z + Math.sin(a) * d, bell: true }); }
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s3 = new THREE.Vector3();
+  const flM = new THREE.InstancedMesh(new THREE.ConeGeometry(0.12, 0.3, 5), new THREE.MeshBasicMaterial({ color: 0xffffff }), flowers.length);
+  flowers.forEach((f, i) => {
+    m4.compose(v.set(f.x, G.heightAt(f.x, f.z) + 0.25, f.z), q.identity(), s3.setScalar(f.bell ? 1.6 : 1));
+    flM.setMatrixAt(i, m4);
+    flM.setColorAt(i, new THREE.Color(f.bell ? 0x7fb8ff : r.pick(f.zone === 'mushroom' ? [0xff7ae0, 0xc68cff, 0xffd27f] : [0x7fb8ff, 0xc68cff, 0x7fffd4, 0xffd27f])));
+  });
+  flM.instanceColor.needsUpdate = true;
+  flM.frustumCulled = false;
+  scene.add(flM);
+
+  // Собираем всё расставленное в чанки по 100 м (отсечение по камере и дальности).
+  this.buildChunks(placed);
+  this.placedCount = Object.keys(placed).reduce((s, k) => s + placed[k].length, 0);
+
+  // Пул точечных огней — двигается к ближайшим полянам.
+  this.lightPool = [];
+  const nL = quality === 'low' ? 2 : quality === 'high' ? 6 : 4;
+  for (let i = 0; i < nL; i++) { const L = new THREE.PointLight(0xffffff, 1.1, 14, 1.8); scene.add(L); this.lightPool.push(L); }
+
+  // Светлячки
+  const ffN = quality === 'low' ? 300 : 700;
+  const ffGeo = new THREE.BufferGeometry();
+  this.ffBase = new Float32Array(ffN * 3);
+  const ffPos = new Float32Array(ffN * 3);
+  for (let i = 0; i < ffN; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * G.WORLD_R;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    this.ffBase[i * 3] = x; this.ffBase[i * 3 + 1] = Math.max(G.heightAt(x, z), G.WATER_Y) + r.range(0.6, 3.5); this.ffBase[i * 3 + 2] = z;
+  }
+  ffPos.set(this.ffBase);
+  ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+  this.fireflies = new THREE.Points(ffGeo, new THREE.PointsMaterial({ map: G.glowTexture(), color: 0xfff27a, size: 0.55, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  this.fireflies.frustumCulled = false;
+  scene.add(this.fireflies);
+
+  this.spawn = { x: 0, z: 0 };
+};
+
+// Текстура-деталь для земли (шум), умножается на цвета зон.
+G.groundTexture = function () {
+  if (G._groundTex) return G._groundTex;
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(N, N);
+  const rr = G.rng(77);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const n = G.noise2(x / 16, y / 16) * 0.5 + G.noise2(x / 5 + 40, y / 5) * 0.3 + rr() * 0.2;
+    const v = 150 + n * 105, i = (y * N + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.encoding = THREE.sRGBEncoding;
+  return (G._groundTex = t);
+};
+
+// Всё расставленное склеиваем в статичные меши: один меш на материал в каждом чанке 100×100 м.
+G.World.prototype.buildChunks = function (placed) {
+  const CH = 100;
+  const cells = new Map();
+  for (const name in placed) for (const it of placed[name]) {
+    const k = Math.floor(it.x / CH) + ',' + Math.floor(it.z / CH);
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push([name, it]);
+  }
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s3 = new THREE.Vector3(), e = new THREE.Euler();
+  const nm = new THREE.Matrix3(), tmp = new THREE.Vector3(), col = new THREE.Color();
+  const shadows = this.quality === 'high';
+  cells.forEach((list, key) => {
+    const [cx, cz] = key.split(',').map(Number);
+    // сначала считаем размеры
+    const byMat = new Map();
+    for (const [name, it] of list) for (const part of this.lib.get(name).parts) {
+      let b = byMat.get(part.mat);
+      if (!b) { b = { mat: part.mat, name: part.name, nV: 0, nI: 0, items: [] }; byMat.set(part.mat, b); }
+      b.nV += part.geo.attributes.position.count; b.nI += part.geo.index ? part.geo.index.count : part.geo.attributes.position.count;
+      b.items.push([part.geo, it]);
+    }
+    const group = new THREE.Group();
+    byMat.forEach((b) => {
+      const isCap = b.name === 'cap';
+      const pos = new Float32Array(b.nV * 3), nor = new Float32Array(b.nV * 3), uv = new Float32Array(b.nV * 2), idx = new Uint32Array(b.nI);
+      const cols = isCap ? new Float32Array(b.nV * 3) : null;
+      let vo = 0, io = 0;
+      for (const [g, it] of b.items) {
+        q.setFromEuler(e.set(0, it.rot, 0));
+        m4.compose(v.set(it.x, it.y, it.z), q, s3.setScalar(it.s));
+        nm.getNormalMatrix(m4);
+        const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, c = P.count;
+        if (isCap) col.set(it.col || 0x3ff7ff);
+        for (let i = 0; i < c; i++) {
+          tmp.fromBufferAttribute(P, i).applyMatrix4(m4); pos[(vo + i) * 3] = tmp.x; pos[(vo + i) * 3 + 1] = tmp.y; pos[(vo + i) * 3 + 2] = tmp.z;
+          if (N) { tmp.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor[(vo + i) * 3] = tmp.x; nor[(vo + i) * 3 + 1] = tmp.y; nor[(vo + i) * 3 + 2] = tmp.z; }
+          if (U) { uv[(vo + i) * 2] = U.getX(i); uv[(vo + i) * 2 + 1] = U.getY(i); }
+          if (cols) { cols[(vo + i) * 3] = col.r; cols[(vo + i) * 3 + 1] = col.g; cols[(vo + i) * 3 + 2] = col.b; }
+        }
+        if (g.index) { const a = g.index.array; for (let i = 0; i < a.length; i++) idx[io + i] = a[i] + vo; io += a.length; }
+        else { for (let i = 0; i < c; i++) idx[io + i] = vo + i; io += c; }
+        vo += c;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      if (cols) geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      geo.computeBoundingSphere();
+      let mat = b.mat;
+      if (isCap) { mat = this._capMat || (this._capMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: b.mat.map || null, vertexColors: true, name: 'cap' })); }
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.matrixAutoUpdate = false;
+      if (shadows && !isCap) mesh.castShadow = true;
+      mesh.receiveShadow = shadows;
+      group.add(mesh);
+    });
+    this.scene.add(group);
+    this.chunks.push({ group, x: (cx + 0.5) * CH, z: (cz + 0.5) * CH });
+  });
+};
+G.World.prototype.addCollider = function (x, z, rad, camR) {
+  const c = { x, z, r: rad, cam: Math.max(rad, camR || 0) };
+  this.colliders.push(c);
+  const k = Math.floor(x / 8) + ',' + Math.floor(z / 8);
+  if (!this.grid.has(k)) this.grid.set(k, []);
+  this.grid.get(k).push(c);
+};
+
+// Выталкивает позицию из деревьев и камней, держит в пределах мира.
+G.World.prototype.collide = function (pos, rad) {
+  const cx = Math.floor(pos.x / 8), cz = Math.floor(pos.z / 8);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const arr = this.grid.get((cx + i) + ',' + (cz + j));
+    if (!arr) continue;
+    for (const c of arr) {
+      const dx = pos.x - c.x, dz = pos.z - c.z;
+      const d = Math.hypot(dx, dz), min = c.r + rad;
+      if (d < min && d > 0.0001) { pos.x = c.x + dx / d * min; pos.z = c.z + dz / d * min; }
+    }
+  }
+  const d0 = Math.hypot(pos.x, pos.z);
+  if (d0 > G.WORLD_R) { pos.x *= G.WORLD_R / d0; pos.z *= G.WORLD_R / d0; }
+};
+
+// Насколько светло в точке (0 — темнота, 1 — у светящейся поляны или днём).
+G.World.prototype.lightAt = function (x, z) {
+  let best = this.daylight > 0.35 ? 1 : 0;
+  if (best >= 1) return 1;
+  for (const c of this.clusters) {
+    const d = Math.hypot(c.x - x, c.z - z);
+    if (d < c.r * 1.6) best = Math.max(best, 1 - d / (c.r * 1.6));
+  }
+  for (const f of this.fires) { const d = Math.hypot(f.x - x, f.z - z); if (d < 12) best = Math.max(best, 1 - d / 12); }
+  return best;
+};
+G.World.prototype.nearestLight = function (x, z) {
+  let best = null, bd = 1e9;
+  for (const c of this.clusters) { const d = Math.hypot(c.x - x, c.z - z); if (d < bd) { bd = d; best = c; } }
+  return best;
+};
+G.World.prototype.nearestFire = function (x, z) {
+  let best = null, bd = 1e9;
+  for (const f of this.fires) { const d = Math.hypot(f.x - x, f.z - z); if (d < bd) { bd = d; best = f; } }
+  return best ? { f: best, d: bd } : null;
+};
+G.World.prototype.zoneAt = function (x, z) { return G.zoneAt(x, z); };
+
+G.World.prototype.update = function (dt, px, pz) {
+  this.time += dt;
+  const t = this.time;
+  const arr = this.fireflies.geometry.attributes.position.array, b = this.ffBase;
+  for (let i = 0; i < arr.length; i += 3) {
+    arr[i] = b[i] + Math.sin(t * 0.7 + i) * 0.8;
+    arr[i + 1] = b[i + 1] + Math.sin(t * 1.3 + i * 0.5) * 0.4;
+    arr[i + 2] = b[i + 2] + Math.cos(t * 0.6 + i * 0.3) * 0.8;
+  }
+  this.fireflies.geometry.attributes.position.needsUpdate = true;
+  for (const f of this.fires) {
+    f.flames.forEach((fl, i) => { fl.scale.y = 1 + Math.sin(t * 9 + i * 2) * 0.2; fl.rotation.y = t * (1 + i); });
+    if (f.light) f.light.intensity = 2 + Math.sin(t * 13) * 0.3 + Math.sin(t * 7.3) * 0.3;
+  }
+  if (!this._lt || t - this._lt > 0.5) {
+    this._lt = t;
+    const sorted = this.clusters.slice().sort((a, c) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(c.x - px, c.z - pz));
+    this.lightPool.forEach((L, i) => {
+      const c = sorted[i];
+      if (!c) return;
+      L.color.set(c.color);
+      L.position.set(c.x, G.heightAt(c.x, c.z) + 2, c.z);
+    });
+    // дальние чанки скрываем (их всё равно съедает туман)
+    const far = this.quality === 'low' ? 150 : 185;
+    for (const c of this.chunks) c.group.visible = Math.hypot(c.x - px, c.z - pz) < far;
+  }
+  this.updateSky(dt, px, pz);
+  this.moon.position.set(px + this.lightDir.x * 60, Math.max(15, this.lightDir.y * 60), pz + this.lightDir.z * 60);
+  this.moon.target.position.set(px, 0, pz);
+  for (const bu of this.bushes) {
+    if (bu.count < 3) {
+      bu.timer += dt;
+      if (bu.timer > 45) { bu.timer = 0; bu.count++; this.setBerries(bu); }
+    }
+  }
+};
+
+G.World.prototype.setBerries = function (bu) {
+  const m = new THREE.Matrix4();
+  bu.berries.forEach((p, k) => { m.makeScale(k < bu.count ? 1 : 0, k < bu.count ? 1 : 0, k < bu.count ? 1 : 0); m.setPosition(p); this.berryIM.setMatrixAt(bu.index * 3 + k, m); });
+  this.berryIM.instanceMatrix.needsUpdate = true;
+};
+
+G.World.prototype.takeBerry = function (x, z) {
+  for (const bu of this.bushes) {
+    if (bu.count > 0 && Math.hypot(bu.x - x, bu.z - z) < 1.9) {
+      bu.count--; this.setBerries(bu);
+      return true;
+    }
+  }
+  return false;
+};
+
+// Смена дня и ночи. Полный круг — G.DAY_LENGTH секунд. Цвета тёмные и таинственные даже днём.
+G.DAY_LENGTH = 480;
+G.World.prototype.updateSky = function (dt, px, pz) {
+  this.dayTime = (this.dayTime + dt / G.DAY_LENGTH) % 1;
+  const ang = (this.dayTime - 0.25) * Math.PI * 2;
+  const sunY = Math.cos(ang), sunX = Math.sin(ang);
+  const day = G.clamp(sunY * 2.2 + 0.25, 0, 1);
+  this.daylight = day;
+  const lerpC = (a, b, k) => new THREE.Color(a).lerp(new THREE.Color(b), k);
+  const dusk = G.clamp(1 - Math.abs(sunY) * 3, 0, 1);
+  this.scene.background = lerpC(0x070d22, 0x34445c, day).lerp(new THREE.Color(0x6a3a5a), dusk * 0.45);
+  this.scene.fog.color.copy(lerpC(0x0b1733, 0x344052, day).lerp(new THREE.Color(0x5a3450), dusk * 0.35));
+  if (this.baseFog == null) this.baseFog = this.scene.fog.density;
+  // в горах туман гуще
+  const mist = G.zoneWeights(px, pz).mountains;
+  this.scene.fog.density = this.baseFog * (1 - day * 0.3) * (1 + mist * 0.5);
+  this.hemi.intensity = 0.45 + day * 0.25;
+  this.hemi.color.copy(lerpC(0x5a6cb8, 0xb8c8e0, day));
+  const sunUp = sunY > -0.05;
+  this.lightDir = sunUp ? new THREE.Vector3(sunX, Math.max(0.15, sunY), 0.35).normalize() : new THREE.Vector3(-sunX, Math.max(0.2, -sunY), -0.35).normalize();
+  this.moon.color.copy(sunUp ? lerpC(0xffb27a, 0xfff0d8, G.clamp(sunY * 3, 0, 1)) : new THREE.Color(0xaabfff));
+  this.moon.intensity = sunUp ? 0.35 + day * 0.6 : 0.5;
+  this.sunSpr.position.set(px + sunX * 400, sunY * 400, pz + 140);
+  this.sunSpr.material.opacity = G.clamp(sunY * 4 + 0.4, 0, 1);
+  this.moonSpr.position.set(px - sunX * 400, -sunY * 400, pz - 140);
+  this.moonSpr.material.opacity = G.clamp(-sunY * 4 + 0.4, 0, 1);
+  this.stars.material.transparent = true;
+  this.stars.material.opacity = 1 - day;
+  for (const h of this.halos) h.material.opacity = (h.userData.op || (h.userData.op = h.material.opacity)) * (1 - day * 0.8);
+  if (this.fireflies) this.fireflies.material.opacity = 1 - day * 0.9;
+};
+G.World.prototype.isNight = function () { return this.daylight < 0.35; };

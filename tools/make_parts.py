@@ -1,0 +1,550 @@
+# Generates the creature part library for the game: assets/creature_parts.glb
+# Run:  blender --background --factory-startup --python tools/make_parts.py
+#
+# Style: semi-realistic, elongated fantasy proportions, small simple eyes, dark palette.
+# Coordinates below are GAME coordinates: x = right, y = up, z = forward (converted to Blender Z-up).
+# Naming (three.js strips dots from node names, so double underscores are used):
+#   part__<slot>__<id>   part root (Empty) with mesh children and sockets
+#   sock__<name>         socket Empty (head, tail, wings, ears, horns, leg_0.., arm_0/1, fin_0/1)
+#   seg__<n>             serpent body segments
+#   Custom properties on part roots: tags, species, bodies  (exported as glTF extras)
+import bpy, bmesh, math, os, sys
+import numpy as np
+from mathutils import Vector, Euler
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, 'assets', 'creature_parts.glb')
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+coll = scene.collection
+
+def G(x, y, z):
+    return Vector((x, -z, y))
+
+# ---------------------------------------------------------------- materials
+def make_mat(name, color, rough=0.7, metal=0.0, emit=None, alpha=None):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes.get('Principled BSDF')
+    b.inputs['Base Color'].default_value = (*color, 1)
+    b.inputs['Roughness'].default_value = rough
+    b.inputs['Metallic'].default_value = metal
+    if emit:
+        b.inputs['Emission Color'].default_value = (*emit, 1)
+        b.inputs['Emission Strength'].default_value = 1.0
+    if alpha is not None:
+        b.inputs['Alpha'].default_value = alpha
+        try:
+            m.surface_render_method = 'BLENDED'
+        except Exception:
+            pass
+    return m
+
+M = {
+    'primary': make_mat('primary', (0.82, 0.82, 0.82), 0.75),
+    'secondary': make_mat('secondary', (0.9, 0.9, 0.9), 0.7),
+    'eye': make_mat('eye', (0.02, 0.02, 0.025), 0.08),
+    'horn': make_mat('horn', (0.32, 0.28, 0.24), 0.45),
+    'dark': make_mat('dark', (0.05, 0.045, 0.06), 0.6),
+    'secondary_membrane': make_mat('secondary_membrane', (0.75, 0.75, 0.78), 0.55, alpha=0.85),
+}
+
+# ---------------------------------------------------------------- mesh helpers
+def box_uv(me, s=2.2):
+    bm = bmesh.new(); bm.from_mesh(me)
+    uv = bm.loops.layers.uv.new('UVMap')
+    for f in bm.faces:
+        n = f.normal
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        for l in f.loops:
+            c = l.vert.co
+            if ax == 0: u, v = c.y, c.z
+            elif ax == 1: u, v = c.x, c.z
+            else: u, v = c.x, c.y
+            l[uv].uv = (u * s, v * s)
+    bm.to_mesh(me); bm.free()
+
+def bake(ob):
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg), depsgraph=dg)
+    ob.modifiers.clear()
+    ob.data = me
+    box_uv(me)
+    me.shade_smooth()
+    return ob
+
+def finish(ob, mat, parent):
+    ob.data.materials.clear()
+    ob.data.materials.append(M[mat])
+    ob.parent = parent
+    return ob
+
+def skin(name, nodes, edges, mat, parent, levels=2):
+    """nodes: list of ((x,y,z), r) or ((x,y,z), (rx, ry)) in game coords."""
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([G(*n[0]) for n in nodes], edges, [])
+    me.update()
+    ob = bpy.data.objects.new(uname(name), me)
+    coll.objects.link(ob)
+    mod = ob.modifiers.new('skin', 'SKIN')
+    mod.use_smooth_shade = True
+    sv = me.skin_vertices[0].data
+    for i, n in enumerate(nodes):
+        r = n[1]
+        sv[i].radius = (r, r) if isinstance(r, (int, float)) else r
+    sv[0].use_root = True
+    sub = ob.modifiers.new('sub', 'SUBSURF'); sub.levels = levels; sub.render_levels = levels
+    bake(ob)
+    return finish(ob, mat, parent)
+
+def chain(name, pts, mat, parent, levels=2):
+    nodes = [(p[:3], p[3]) for p in pts]
+    edges = [(i, i + 1) for i in range(len(pts) - 1)]
+    return skin(name, nodes, edges, mat, parent, levels)
+
+def prim(name, kind, loc, scale, mat, parent, rot=(0, 0, 0), seg=16):
+    bm = bmesh.new()
+    if kind == 'sphere':
+        bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=max(6, seg // 2), radius=1)
+    elif kind == 'cone':
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=seg, radius1=1, radius2=0, depth=2)
+    elif kind == 'cyl':
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=seg, radius1=1, radius2=1, depth=2)
+    elif kind == 'dome':
+        bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=max(6, seg // 2), radius=1)
+        for v in [v for v in bm.verts if v.co.z < -0.01]:
+            v.co.z = 0
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me); bm.free()
+    ob = bpy.data.objects.new(name, me); coll.objects.link(ob)
+    # cone/cyl axis: Blender Z == game Y
+    ob.location = G(*loc)
+    ob.scale = (scale[0], scale[2], scale[1])
+    ob.rotation_euler = Euler((rot[0], -rot[2], rot[1]))
+    box_uv(me); me.shade_smooth()
+    return finish(ob, mat, parent)
+
+def flat(name, verts2d, mat, parent, thick=0.012, axis='xz', y=0.0, z=0.0):
+    """Flat polygon (wing membrane, fin, feather) given 2D outline; extruded slightly."""
+    bm = bmesh.new()
+    vs = []
+    for (a, b) in verts2d:
+        if axis == 'xz': vs.append(bm.verts.new(G(a, y, b)))
+        else: vs.append(bm.verts.new(G(z, a, b) if axis == 'yz' else G(a, b, z)))
+    f = bm.faces.new(vs)
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    off = G(0, thick, 0) if axis == 'xz' else (G(thick, 0, 0) if axis == 'yz' else G(0, 0, thick))
+    bmesh.ops.translate(bm, vec=off, verts=[e for e in r['geom'] if isinstance(e, bmesh.types.BMVert)])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    ob = bpy.data.objects.new(name, me); coll.objects.link(ob)
+    box_uv(me)
+    return finish(ob, mat, parent)
+
+def part(slot, pid, tags='', species='', bodies=''):
+    e = bpy.data.objects.new('part__%s__%s' % (slot, pid), None)
+    coll.objects.link(e)
+    e['tags'] = tags; e['species'] = species; e['bodies'] = bodies
+    return e
+
+UID = [0]
+def uname(base):
+    UID[0] += 1
+    return '%s__u%d' % (base, UID[0])
+
+def sock(parent, name, loc, rot_y=0.0, scale=(1, 1, 1)):
+    e = bpy.data.objects.new(uname('sock__' + name), None)
+    coll.objects.link(e)
+    e.parent = parent
+    e.location = G(*loc)
+    e.rotation_euler = Euler((0, 0, rot_y))
+    e.scale = (scale[0], scale[2], scale[1])
+    e.empty_display_size = 0.05
+    return e
+
+def eyes(parent, x, y, z, r=0.02):
+    for s in (-1, 1):
+        prim('eye', 'sphere', (s * x, y, z), (r, r * 0.8, r), 'eye', parent, seg=10)
+
+# ================================================================ BODIES
+def quad_body(pid, species, tags, hip, length, girth, neck, chest_up=0.05, belly=True, shell=False, low=False):
+    p = part('body_quadruped', pid, tags, species, 'quadruped')
+    L = length
+    pts = [
+        (0, hip + 0.04, -L * 0.5, girth * 0.75),
+        (0, hip + 0.06, -L * 0.36, girth * 0.95),
+        (0, hip + 0.04, -L * 0.05, girth * 0.88),
+        (0, hip + 0.08 + chest_up, L * 0.28, girth * 1.08),
+        (0, hip + 0.16 + chest_up, L * 0.42, girth * 0.8),
+    ]
+    nx, ny, nz = 0, hip + 0.16 + chest_up + neck * 0.75, L * 0.42 + neck * 0.42
+    pts.append((nx, ny, nz, girth * 0.5))
+    chain('torso', pts, 'primary', p)
+    if belly:
+        chain('belly', [(0, hip - girth * 0.35, -L * 0.3, girth * 0.55), (0, hip - girth * 0.32, L * 0.05, girth * 0.6), (0, hip - girth * 0.22, L * 0.3, girth * 0.62)], 'secondary', p)
+    if shell:
+        prim('shell', 'dome', (0, hip + 0.02, -L * 0.02), (girth * 1.9, girth * 1.5, L * 0.62), 'secondary', p, seg=20)
+    sock(p, 'head', (0, ny + 0.02, nz + 0.04))
+    sock(p, 'tail', (0, hip + 0.06, -L * 0.52))
+    sock(p, 'wings', (0, hip + girth * 0.9, L * 0.18))
+    hy = hip
+    w = girth * 0.62
+    for i, (x, z) in enumerate([(-w, L * 0.3), (w, L * 0.3), (-w, -L * 0.36), (w, -L * 0.36)]):
+        sock(p, 'leg_%d' % i, (x, hy, z), scale=(1, hy, 1))
+    return p
+
+quad_body('lean', 'wolf,fox,dog,cat', 'forest,agile,predator', hip=0.72, length=1.25, girth=0.17, neck=0.42)
+quad_body('feline', 'cat,lynx', 'agile,stealth,predator', hip=0.62, length=1.35, girth=0.16, neck=0.3, chest_up=0.0)
+quad_body('heavy', 'bear', 'strong,tough,forest', hip=0.62, length=1.35, girth=0.3, neck=0.22, chest_up=0.1)
+quad_body('stag', 'deer,unicorn', 'forest,prey,magic', hip=0.98, length=1.2, girth=0.17, neck=0.62, chest_up=0.06)
+quad_body('drake', 'dragon,lizard', 'fire,magic,predator', hip=0.5, length=1.6, girth=0.2, neck=0.55, chest_up=0.08)
+quad_body('crawler', 'lizard,frog,mouse,hedgehog', 'stealth,prey', hip=0.3, length=0.95, girth=0.15, neck=0.12, chest_up=0.0)
+quad_body('shelled', 'turtle', 'tough,water', hip=0.32, length=1.0, girth=0.24, neck=0.22, shell=True, belly=False)
+quad_body('hare', 'rabbit,mouse', 'prey,agile', hip=0.45, length=0.8, girth=0.17, neck=0.14, chest_up=0.04)
+
+def biped_body(pid, species, tags, hip, torso, width, hunch=0.0, girth=1.0):
+    p = part('body_biped', pid, tags, species, 'biped')
+    w = width
+    chain('torso', [(0, hip, -0.02, 0.15 * girth), (0, hip + torso * 0.35, 0.0 + hunch * 0.3, 0.14 * girth), (0, hip + torso * 0.75, 0.03 + hunch, 0.19 * girth), (0, hip + torso, 0.04 + hunch * 1.2, 0.1 * girth)], 'primary', p)
+    chain('chest', [(0, hip + torso * 0.45, 0.07 + hunch * 0.4, 0.11 * girth), (0, hip + torso * 0.72, 0.1 + hunch, 0.13 * girth)], 'secondary', p)
+    sock(p, 'head', (0, hip + torso + 0.05, 0.06 + hunch * 1.3))
+    sock(p, 'tail', (0, hip + 0.02, -0.12))
+    sock(p, 'wings', (0, hip + torso * 0.8, -0.08 + hunch))
+    sock(p, 'leg_0', (-w * 0.45, hip, 0), scale=(1, hip, 1))
+    sock(p, 'leg_1', (w * 0.45, hip, 0), scale=(1, hip, 1))
+    sock(p, 'arm_0', (-w, hip + torso * 0.82, 0.02 + hunch), scale=(1, torso * 0.95, 1))
+    sock(p, 'arm_1', (w, hip + torso * 0.82, 0.02 + hunch), scale=(1, torso * 0.95, 1))
+    return p
+
+biped_body('slender', 'gnome', 'magic,agile', hip=0.82, torso=0.62, width=0.2)
+biped_body('ape', 'monkey', 'agile,playful,strong', hip=0.55, torso=0.62, width=0.24, hunch=0.12, girth=1.25)
+biped_body('colossus', 'golem', 'strong,tough,stone', hip=0.75, torso=0.85, width=0.38, hunch=0.06, girth=1.9)
+
+def bird_body(pid, species, tags, hip, girth, neck):
+    p = part('body_bird', pid, tags, species, 'bird')
+    chain('torso', [(0, hip + 0.08, -0.32, girth * 0.55), (0, hip + 0.1, -0.12, girth * 0.95), (0, hip + 0.18, 0.12, girth), (0, hip + 0.3 + neck * 0.5, 0.2 + neck * 0.2, girth * 0.55), (0, hip + 0.3 + neck, 0.24 + neck * 0.3, girth * 0.42)], 'primary', p)
+    chain('breast', [(0, hip + 0.04, -0.02, girth * 0.6), (0, hip + 0.14, 0.18, girth * 0.72)], 'secondary', p)
+    sock(p, 'head', (0, hip + 0.32 + neck, 0.27 + neck * 0.3))
+    sock(p, 'tail', (0, hip + 0.1, -0.36))
+    sock(p, 'wings', (0, hip + 0.24, 0.06))
+    sock(p, 'leg_0', (-0.08, hip, 0.0), scale=(1, hip, 1))
+    sock(p, 'leg_1', (0.08, hip, 0.0), scale=(1, hip, 1))
+    return p
+
+bird_body('heron', 'bird,phoenix', 'sky,agile', hip=0.42, girth=0.17, neck=0.38)
+bird_body('owlish', 'owl,bat', 'night,stealth,sky', hip=0.24, girth=0.24, neck=0.06)
+bird_body('raptor', 'bird,phoenix', 'sky,predator,fire', hip=0.32, girth=0.21, neck=0.2)
+
+def serpent_body(pid, species, tags, n, r0, step):
+    p = part('body_serpent', pid, tags, species, 'serpent')
+    for i in range(n):
+        k = i / (n - 1)
+        r = r0 * (1.0 - 0.75 * k) if i > 1 else r0 * (0.85 + 0.15 * i)
+        seg = chain('seg__%d' % i, [(0, r * 0.9, -i * step + step * 0.75, r * 1.15), (0, r * 0.9, -i * step - step * 0.75, r * 1.15)], 'primary' if i % 3 else 'secondary', p, levels=1)
+        seg.name = uname('seg__%d' % i)
+    sock(p, 'head', (0, r0 * 0.95, step * 0.55))
+    sock(p, 'wings', (0, r0 * 1.6, -step * 1.5))
+    return p
+
+serpent_body('python', 'snake', 'stealth,poison', 12, 0.16, 0.22)
+serpent_body('wyrm', 'worm,snake', 'prey', 10, 0.13, 0.2)
+
+def insect_body(pid, species, tags, hip, abdomen, pairs, fuzzy=False):
+    p = part('body_insect', pid, tags, species, 'insect')
+    chain('thorax', [(0, hip, -0.05, 0.11), (0, hip + 0.02, 0.12, 0.12)], 'primary', p)
+    ab = chain('abdomen', [(0, hip + 0.02, -0.08, 0.1), (0, hip + 0.06, -0.08 - abdomen * 0.4, abdomen * 0.42), (0, hip + 0.04, -0.08 - abdomen, 0.05)], 'secondary', p)
+    sock(p, 'head', (0, hip + 0.03, 0.22))
+    sock(p, 'wings', (0, hip + 0.12, 0.05))
+    for i in range(pairs):
+        z = 0.14 - i * (0.24 / max(1, pairs - 1))
+        sock(p, 'leg_%d' % (i * 2), (-0.09, hip, z), rot_y=math.pi, scale=(1, hip, 1))
+        sock(p, 'leg_%d' % (i * 2 + 1), (0.09, hip, z), scale=(1, hip, 1))
+    return p
+
+insect_body('beetle', 'beetle', 'tough', 0.28, 0.5, 3)
+insect_body('spider', 'spider', 'poison,predator', 0.32, 0.45, 4)
+insect_body('moth', 'butterfly', 'sky,magic', 0.3, 0.42, 3)
+
+def fish_body(pid, species, tags, y, length, girth, octo=False):
+    p = part('body_fish', pid, tags, species, 'fish')
+    if octo:
+        chain('mantle', [(0, y + 0.1, 0.0, girth * 0.9), (0, y + 0.35, -0.08, girth), (0, y + 0.55, -0.2, girth * 0.6)], 'primary', p)
+        for i in range(6):
+            a = i / 6 * math.pi * 2
+            sock(p, 'leg_%d' % i, (math.cos(a) * girth * 0.6, y, math.sin(a) * girth * 0.6), scale=(1, y, 1))
+        sock(p, 'head', (0, y + 0.18, girth * 0.7))
+    else:
+        chain('body', [(0, y, length * 0.5, girth * 0.4), (0, y + 0.02, length * 0.2, girth), (0, y, -length * 0.2, girth * 0.7), (0, y, -length * 0.45, girth * 0.22)], 'primary', p)
+        chain('belly', [(0, y - girth * 0.4, length * 0.2, girth * 0.5), (0, y - girth * 0.35, -length * 0.15, girth * 0.4)], 'secondary', p)
+        flat('dorsal', [(y + girth * 0.85, length * 0.15), (y + girth * 0.75, -length * 0.25), (y + girth * 1.7, -length * 0.18)], 'secondary_membrane', p, axis='yz', z=0)
+        sock(p, 'head', (0, y + 0.02, length * 0.42))
+        sock(p, 'tail', (0, y, -length * 0.46))
+        sock(p, 'fin_0', (-girth * 0.8, y - 0.05, length * 0.15))
+        sock(p, 'fin_1', (girth * 0.8, y - 0.05, length * 0.15))
+    return p
+
+fish_body('eel', 'fish', 'water', 0.75, 1.3, 0.2)
+fish_body('carp', 'fish', 'water', 0.7, 0.95, 0.28)
+fish_body('octo', 'octopus', 'water,stealth', 0.55, 0.0, 0.3, octo=True)
+
+# ================================================================ HEADS
+def head(pid, species, tags, bodies, skull, snout, eye, ears_at, horns_at, jaw=None, extra=None):
+    p = part('head', pid, tags, species, bodies)
+    (sz, sr) = skull
+    pts = [(0, 0, 0, sr * 0.7), (0, sz[1], sz[2], sr)]
+    if snout:
+        for s in snout: pts.append(s)
+    chain('skull', pts, 'primary', p)
+    if jaw:
+        chain('jaw', jaw, 'secondary', p)
+    eyes(p, *eye)
+    sock(p, 'ears', ears_at)
+    sock(p, 'horns', horns_at)
+    if extra: extra(p)
+    return p
+
+def nose(at, r=0.025):
+    return lambda p: prim('nose', 'sphere', at, (r, r * 0.8, r), 'dark', p, seg=10)
+
+head('canine', 'wolf,fox,dog', 'forest,predator', 'quadruped', ((0, 0.06, 0.1), 0.12), [(0, 0.03, 0.27, 0.07), (0, 0.02, 0.4, 0.04)], (0.07, 0.09, 0.2, 0.018), (0, 0.15, 0.07), (0, 0.16, 0.13),
+     jaw=[(0, -0.03, 0.16, 0.06), (0, -0.03, 0.34, 0.032)], extra=nose((0, 0.035, 0.43)))
+head('vulpine', 'fox', 'forest,agile,stealth', 'quadruped', ((0, 0.05, 0.08), 0.1), [(0, 0.02, 0.24, 0.055), (0, 0.01, 0.38, 0.025)], (0.06, 0.08, 0.17, 0.016), (0, 0.13, 0.05), (0, 0.13, 0.1),
+     jaw=[(0, -0.025, 0.14, 0.05), (0, -0.02, 0.3, 0.022)], extra=nose((0, 0.02, 0.4), 0.018))
+head('feline', 'cat,lynx', 'agile,stealth,predator', 'quadruped', ((0, 0.06, 0.08), 0.12), [(0, 0.02, 0.2, 0.065)], (0.06, 0.09, 0.17, 0.018), (0, 0.15, 0.04), (0, 0.16, 0.1),
+     jaw=[(0, -0.03, 0.12, 0.06), (0, -0.03, 0.21, 0.04)], extra=nose((0, 0.04, 0.25), 0.018))
+head('ursine', 'bear', 'strong,forest', 'quadruped', ((0, 0.06, 0.1), 0.17), [(0, 0.02, 0.28, 0.09), (0, 0.02, 0.36, 0.06)], (0.09, 0.11, 0.22, 0.016), (0, 0.19, 0.06), (0, 0.2, 0.12),
+     jaw=[(0, -0.05, 0.18, 0.08), (0, -0.04, 0.33, 0.05)], extra=nose((0, 0.04, 0.41), 0.03))
+head('cervine', 'deer,unicorn', 'forest,prey,magic', 'quadruped', ((0, 0.07, 0.06), 0.1), [(0, 0.03, 0.2, 0.07), (0, -0.02, 0.36, 0.045), (0, -0.03, 0.42, 0.035)], (0.07, 0.09, 0.11, 0.016), (0, 0.14, 0.02), (0, 0.15, 0.07),
+     extra=nose((0, -0.01, 0.45), 0.022))
+head('saurian', 'dragon,lizard,turtle', 'fire,magic,predator,stealth', 'quadruped,serpent', ((0, 0.04, 0.1), 0.12), [(0, 0.02, 0.28, 0.08), (0, 0.0, 0.45, 0.05)], (0.08, 0.1, 0.19, 0.015), (0, 0.12, 0.05), (0, 0.13, 0.08),
+     jaw=[(0, -0.05, 0.16, 0.07), (0, -0.05, 0.42, 0.035)],
+     extra=lambda p: [prim('brow', 'cone', (s * 0.07, 0.13, 0.16), (0.025, 0.06, 0.025), 'horn', p, rot=(-1.2, 0, s * 0.3), seg=6) for s in (-1, 1)])
+head('serpent', 'snake,worm', 'stealth,poison', 'serpent', ((0, 0.03, 0.12), 0.12), [(0, 0.01, 0.28, 0.07)], (0.08, 0.07, 0.2, 0.014), (0, 0.11, 0.05), (0, 0.11, 0.1),
+     jaw=[(0, -0.04, 0.14, 0.07), (0, -0.04, 0.27, 0.04)])
+head('rodent', 'mouse,rabbit,hedgehog', 'prey,agile', 'quadruped', ((0, 0.05, 0.06), 0.1), [(0, 0.02, 0.17, 0.06), (0, 0.0, 0.25, 0.03)], (0.06, 0.08, 0.13, 0.017), (0, 0.13, 0.02), (0, 0.13, 0.06),
+     extra=nose((0, 0.0, 0.28), 0.018))
+head('anuran', 'frog', 'water', 'quadruped', ((0, 0.04, 0.08), 0.13), [(0, 0.01, 0.18, 0.1)], (0.09, 0.12, 0.12, 0.022), (0, 0.12, 0.04), (0, 0.12, 0.06),
+     jaw=[(0, -0.04, 0.06, 0.11), (0, -0.04, 0.2, 0.08)])
+head('avian', 'bird,phoenix', 'sky', 'bird', ((0, 0.05, 0.05), 0.1), None, (0.065, 0.08, 0.1, 0.015), (0, 0.13, 0.02), (0, 0.14, 0.04),
+     extra=lambda p: prim('beak', 'cone', (0, 0.04, 0.2), (0.035, 0.1, 0.03), 'horn', p, rot=(math.pi / 2, 0, 0), seg=8))
+head('strigine', 'owl,bat', 'night,stealth', 'bird', ((0, 0.06, 0.02), 0.15), None, (0.07, 0.08, 0.13, 0.02), (0, 0.17, 0.0), (0, 0.18, 0.03),
+     extra=lambda p: (prim('disk', 'sphere', (0, 0.06, 0.1), (0.13, 0.11, 0.05), 'secondary', p), prim('beak', 'cone', (0, 0.02, 0.17), (0.02, 0.05, 0.02), 'horn', p, rot=(math.pi / 2 + 0.4, 0, 0), seg=6)))
+head('mantid', 'beetle,spider,butterfly', 'tough,poison', 'insect', ((0, 0.03, 0.06), 0.09), None, (0.06, 0.05, 0.11, 0.025), (0, 0.1, 0.06), (0, 0.11, 0.06),
+     extra=lambda p: ([prim('mandible', 'cone', (s * 0.04, -0.03, 0.15), (0.015, 0.05, 0.015), 'dark', p, rot=(math.pi / 2, 0, -s * 0.5), seg=6) for s in (-1, 1)],
+                      [chain('antenna', [(s * 0.03, 0.08, 0.1, 0.008), (s * 0.08, 0.25, 0.2, 0.006), (s * 0.13, 0.32, 0.28, 0.012)], 'dark', p, levels=1) for s in (-1, 1)]))
+head('sylvan', 'gnome', 'magic', 'biped', ((0, 0.14, 0.03), 0.13), [(0, 0.08, 0.13, 0.05)], (0.05, 0.15, 0.13, 0.014), (0, 0.17, 0.0), (0, 0.27, 0.02))
+head('simian', 'monkey', 'playful,agile', 'biped', ((0, 0.12, 0.03), 0.14), [(0, 0.06, 0.13, 0.08)], (0.06, 0.15, 0.12, 0.016), (0, 0.15, 0.0), (0, 0.25, 0.02))
+head('monolith', 'golem', 'stone,strong,tough', 'biped', ((0, 0.14, 0.03), 0.17), [(0, 0.12, 0.12, 0.12)], (0.08, 0.17, 0.16, 0.022), (0, 0.24, 0.0), (0, 0.28, 0.03))
+head('piscine', 'fish,octopus', 'water', 'fish', ((0, 0.0, 0.05), 0.1), [(0, -0.01, 0.13, 0.06)], (0.08, 0.04, 0.08, 0.02), (0, 0.1, 0.0), (0, 0.1, 0.03))
+
+# ================================================================ EARS / HORNS
+def ears(pid, tags, species, build):
+    p = part('ears', pid, tags, species)
+    for s in (-1, 1): build(p, s)
+    return p
+
+ears('tall', 'forest,predator', 'wolf,fox,lynx,deer,unicorn,bat', lambda p, s: (chain('ear', [(s * 0.06, 0.0, 0, (0.045, 0.02)), (s * 0.08, 0.12, -0.01, (0.035, 0.015)), (s * 0.09, 0.22, -0.02, 0.006)], 'primary', p, levels=1),
+                                                                                chain('inner', [(s * 0.06, 0.02, 0.012, (0.028, 0.01)), (s * 0.08, 0.13, 0.002, (0.02, 0.008))], 'secondary', p, levels=1)))
+ears('small', 'agile', 'cat,dog,wolf,fox', lambda p, s: chain('ear', [(s * 0.07, 0.0, 0, (0.04, 0.018)), (s * 0.085, 0.1, -0.01, 0.006)], 'primary', p, levels=1))
+ears('round', 'strong,prey', 'bear,mouse,hedgehog,monkey', lambda p, s: prim('ear', 'sphere', (s * 0.1, 0.02, -0.01), (0.05, 0.05, 0.02), 'primary', p))
+ears('long', 'prey,agile', 'rabbit', lambda p, s: chain('ear', [(s * 0.04, 0.0, 0, (0.04, 0.02)), (s * 0.06, 0.18, -0.03, (0.045, 0.016)), (s * 0.07, 0.34, -0.06, 0.012)], 'primary', p, levels=1))
+ears('tufted', 'stealth,predator,night', 'lynx,owl', lambda p, s: (chain('ear', [(s * 0.07, 0.0, 0, (0.04, 0.018)), (s * 0.09, 0.13, -0.01, 0.01)], 'primary', p, levels=1),
+                                                                     chain('tuft', [(s * 0.09, 0.13, -0.01, 0.008), (s * 0.1, 0.22, -0.02, 0.003)], 'dark', p, levels=1)))
+ears('frills', 'fire,magic,water', 'dragon,lizard,fish,snake', lambda p, s: flat('frill', [(s * 0.05, 0.0), (s * 0.18, -0.1), (s * 0.12, -0.18), (s * 0.04, -0.08)], 'secondary_membrane', p, axis='xz', y=0.0))
+ears('pointed', 'magic', 'gnome', lambda p, s: chain('ear', [(s * 0.11, 0.0, 0, (0.03, 0.012)), (s * 0.22, 0.05, -0.04, 0.005)], 'primary', p, levels=1))
+
+def horns(pid, tags, species, build):
+    p = part('horns', pid, tags, species); build(p); return p
+
+def spiral(p):
+    prim('horn', 'cone', (0, 0.16, 0.05), (0.035, 0.18, 0.035), 'horn', p, rot=(0.5, 0, 0), seg=10)
+    for i in range(5):
+        t = i / 5
+        prim('ring', 'sphere', (0, 0.03 + t * 0.26 * math.cos(0.5), t * 0.26 * math.sin(0.5) + 0.0), (0.04 * (1 - t), 0.008, 0.04 * (1 - t)), 'horn', p, rot=(0.5, 0, 0), seg=10)
+horns('spiral', 'magic', 'unicorn', spiral)
+horns('ram', 'strong,tough', 'golem,bear', lambda p: [chain('horn', [(s * 0.06, 0, -0.02, 0.035), (s * 0.15, 0.06, -0.08, 0.03), (s * 0.2, -0.04, -0.06, 0.024), (s * 0.17, -0.12, 0.04, 0.016), (s * 0.12, -0.08, 0.1, 0.006)], 'horn', p, levels=1) for s in (-1, 1)])
+horns('antlers', 'forest,prey', 'deer', lambda p: [skin('antler', [((s * 0.05, 0, 0), 0.018), ((s * 0.14, 0.18, -0.05), 0.014), ((s * 0.2, 0.36, -0.08), 0.009), ((s * 0.22, 0.5, -0.04), 0.005), ((s * 0.08, 0.3, 0.04), 0.006), ((s * 0.3, 0.32, -0.16), 0.006), ((s * 0.12, 0.44, -0.1), 0.005)],
+                                                          [(0, 1), (1, 2), (2, 3), (1, 4), (2, 5), (2, 6)], 'horn', p, levels=1) for s in (-1, 1)])
+horns('twin', 'fire,predator', 'dragon,lizard,wolf,fox,dog,cat,lynx', lambda p: [chain('horn', [(s * 0.06, 0, -0.02, 0.03), (s * 0.08, 0.08, -0.14, 0.02), (s * 0.09, 0.12, -0.28, 0.004)], 'horn', p, levels=1) for s in (-1, 1)])
+horns('crown', 'magic,stone', 'golem,gnome', lambda p: [prim('spike', 'cone', (math.cos(a) * 0.09, 0.05, math.sin(a) * 0.09), (0.018, 0.06, 0.018), 'horn', p, seg=6) for a in [i / 7 * math.pi * 2 for i in range(7)]])
+
+# ================================================================ TAILS
+def tail(pid, tags, species, bodies, build):
+    p = part('tail', pid, tags, species, bodies); build(p); return p
+
+tail('plume', 'forest,agile', 'fox,wolf', 'quadruped', lambda p: (chain('tail', [(0, 0, 0, 0.05), (0, 0.05, -0.2, 0.11), (0, 0.06, -0.48, 0.12), (0, 0.04, -0.72, 0.07)], 'primary', p),
+                                                                      chain('tip', [(0, 0.04, -0.66, 0.07), (0, 0.03, -0.82, 0.02)], 'secondary', p)))
+tail('whip', 'agile,stealth', 'cat,lynx,mouse,unicorn,deer,monkey,dog', 'quadruped,biped', lambda p: chain('tail', [(0, 0, 0, 0.035), (0, 0.06, -0.25, 0.028), (0, 0.15, -0.5, 0.02), (0, 0.28, -0.66, 0.014), (0, 0.36, -0.7, 0.01)], 'primary', p, levels=1))
+tail('reptile', 'fire,stealth,predator', 'dragon,lizard', 'quadruped', lambda p: chain('tail', [(0, 0, 0, 0.13), (0, -0.08, -0.35, 0.09), (0, -0.16, -0.75, 0.05), (0, -0.18, -1.1, 0.015)], 'primary', p))
+tail('spade', 'fire,magic', 'dragon', 'quadruped', lambda p: (chain('tail', [(0, 0, 0, 0.12), (0, -0.05, -0.4, 0.07), (0, -0.08, -0.85, 0.03)], 'primary', p),
+                                                                 flat('spade', [(0, -0.82), (0.09, -0.9), (0, -1.08), (-0.09, -0.9)], 'secondary_membrane', p, axis='xz', y=-0.08)))
+tail('stub', 'strong,prey', 'bear,deer,rabbit,hedgehog,turtle,frog', 'quadruped', lambda p: chain('tail', [(0, 0, 0, 0.05), (0, 0.03, -0.1, 0.04)], 'primary', p, levels=1))
+tail('puff', 'prey,playful', 'rabbit', 'quadruped', lambda p: prim('puff', 'sphere', (0, 0.03, -0.04), (0.08, 0.08, 0.08), 'secondary', p))
+tail('fan', 'sky', 'bird,phoenix,owl', 'bird', lambda p: [flat('feather', [(0, 0), (math.sin(a) * 0.05 - 0.02, -0.02), (math.sin(a) * 0.42, -math.cos(a) * 0.42), (math.sin(a) * 0.05 + 0.02, -0.02)], 'secondary', p, axis='xz', y=0.01 * i) for i, a in enumerate([-0.35, -0.12, 0.12, 0.35])])
+tail('fishtail', 'water', 'fish', 'fish', lambda p: flat('fin', [(0, 0), (0.0001, 0.0), (0, 0.22), (0, -0.26)], 'secondary_membrane', p, axis='yz') if False else
+     flat('fin', [(0.0, 0.0), (0.24, -0.3), (0.0, -0.18), (-0.24, -0.3)], 'secondary_membrane', p, axis='yz'))
+
+# ================================================================ WINGS (right side, extend +x)
+def wings(pid, tags, species, build):
+    p = part('wings', pid, tags, species); build(p); return p
+
+def feathered(p, span=0.9):
+    chain('arm', [(0.08, 0, 0, 0.035), (span * 0.4, 0.08, -0.02, 0.028), (span, 0.04, -0.1, 0.012)], 'primary', p, levels=1)
+    for i in range(9):
+        t = i / 8
+        x = 0.12 + t * (span - 0.1)
+        L = 0.22 + 0.25 * math.sin(t * math.pi * 0.9)
+        flat('feather', [(x - 0.07, 0.02), (x + 0.07, 0.02), (x + 0.1 + t * 0.08, -L), (x + 0.02 + t * 0.08, -L - 0.07), (x - 0.06 + t * 0.06, -L + 0.02)], 'secondary', p, axis='xz', y=0.02 + 0.06 * (1 - t) - 0.01 * i)
+wings('feathered', 'sky', 'bird,owl,phoenix,unicorn,gnome', feathered)
+
+def membrane(p, span=0.95, finger=4, mat='secondary_membrane'):
+    tips = []
+    chain('arm', [(0.06, 0, 0, 0.03), (span * 0.35, 0.12, 0.02, 0.025), (span * 0.5, 0.15, 0.0, 0.018)], 'primary', p, levels=1)
+    for i in range(finger):
+        a = -0.2 - i * 0.35
+        tip = (span * 0.5 + math.cos(a) * span * 0.55, 0.15 + math.sin(a) * 0.05, math.sin(a) * span * 0.5)
+        chain('finger', [(span * 0.5, 0.15, 0.0, 0.012), (tip[0], tip[1], tip[2], 0.004)], 'primary', p, levels=1)
+        tips.append((tip[0], tip[2]))
+    outline = [(0.06, 0.02), (span * 0.5, 0.0)] + tips + [(0.1, -0.35)]
+    flat('membrane', outline, mat, p, axis='xz', y=0.13)
+wings('leather', 'night,stealth', 'bat', lambda p: membrane(p, 0.75, 4))
+wings('drake', 'fire,magic,predator', 'dragon,snake', lambda p: membrane(p, 1.15, 4))
+wings('gossamer', 'magic,sky', 'butterfly,beetle', lambda p: (flat('fore', [(0.03, 0.03), (0.4, 0.2), (0.55, 0.05), (0.3, -0.12)], 'secondary_membrane', p, axis='xz'),
+                                                                 flat('hind', [(0.03, -0.03), (0.3, -0.12), (0.38, -0.32), (0.12, -0.3)], 'secondary_membrane', p, axis='xz')))
+
+# ================================================================ LEGS (pivot at top, length 1 down; socket scales Y)
+def leg(pid, tags, bodies, build):
+    p = part('leg', pid, tags, '', bodies); build(p); return p
+
+leg('slender', 'agile,forest,predator', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.075), (0, -0.42, 0.05, 0.045), (0, -0.72, -0.06, 0.03), (0, -0.96, 0.02, 0.032)], 'primary', p),
+                                                                   prim('paw', 'sphere', (0, -0.98, 0.05), (0.04, 0.025, 0.06), 'primary', p)))
+leg('pillar', 'strong,tough', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.11), (0, -0.45, 0.02, 0.085), (0, -0.92, 0.0, 0.08)], 'primary', p),
+                                                         prim('paw', 'sphere', (0, -0.97, 0.04), (0.08, 0.04, 0.1), 'dark', p)))
+leg('hoof', 'prey,magic', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.07), (0, -0.4, 0.03, 0.04), (0, -0.72, -0.04, 0.025), (0, -0.93, 0.0, 0.025)], 'primary', p),
+                                                     prim('hoof', 'cyl', (0, -0.97, 0.0), (0.03, 0.03, 0.035), 'dark', p, seg=10)))
+leg('clawed', 'fire,stealth,predator', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.08), (0, -0.4, 0.08, 0.055), (0, -0.85, 0.0, 0.045), (0, -0.97, 0.08, 0.035)], 'primary', p),
+                                                                 [prim('claw', 'cone', (dx, -0.99, 0.14), (0.012, 0.035, 0.012), 'horn', p, rot=(math.pi / 2, 0, 0), seg=6) for dx in (-0.03, 0, 0.03)]))
+leg('avian', 'sky', 'bird', lambda p: (chain('leg', [(0, 0.05, 0, 0.045), (0, -0.45, -0.06, 0.02), (0, -0.98, 0.02, 0.015)], 'horn', p, levels=1),
+                                         [chain('toe', [(0, -0.98, 0.0, 0.012), (math.sin(a) * 0.1, -1.0, math.cos(a) * 0.1, 0.006)], 'horn', p, levels=1) for a in (-0.6, 0, 0.6, math.pi)]))
+leg('arthropod', 'tough,poison', 'insect', lambda p: chain('leg', [(0, 0, 0, 0.022), (0.2, 0.35, 0.0, 0.018), (0.38, -0.3, 0.02, 0.012), (0.45, -1.0, 0.0, 0.006)], 'dark', p, levels=1))
+leg('humanoid', 'agile,magic', 'biped', lambda p: (chain('leg', [(0, 0.03, 0, 0.08), (0, -0.48, 0.03, 0.055), (0, -0.92, -0.02, 0.04)], 'primary', p),
+                                                      prim('foot', 'sphere', (0, -0.97, 0.06), (0.05, 0.03, 0.1), 'dark', p)))
+leg('tentacle', 'water', 'fish', lambda p: chain('leg', [(0, 0, 0, 0.06), (0.03, -0.4, 0.03, 0.04), (0.08, -0.75, 0.0, 0.025), (0.12, -1.0, 0.06, 0.008)], 'primary', p))
+
+def arm(pid, tags, bodies, build):
+    p = part('arm', pid, tags, '', bodies); build(p); return p
+arm('slender', 'agile,magic', 'biped', lambda p: (chain('arm', [(0, 0, 0, 0.06), (0, -0.45, 0.02, 0.04), (0, -0.88, 0.05, 0.03)], 'primary', p),
+                                                     prim('hand', 'sphere', (0, -0.95, 0.06), (0.04, 0.06, 0.03), 'secondary', p)))
+arm('brute', 'strong,tough', 'biped', lambda p: (chain('arm', [(0, 0, 0, 0.1), (0, -0.45, 0.04, 0.08), (0, -0.88, 0.06, 0.07)], 'primary', p),
+                                                    prim('fist', 'sphere', (0, -0.98, 0.07), (0.08, 0.08, 0.08), 'secondary', p)))
+
+def fin(pid, build):
+    p = part('fin', pid, 'water', '', 'fish'); build(p); return p
+fin('pectoral', lambda p: flat('fin', [(0, 0), (0.22, -0.05), (0.18, -0.15)], 'secondary_membrane', p, axis='xz'))
+
+# ================================================================ SKIN TEXTURES (tinted in game)
+N = 256
+rng = np.random.default_rng(7)
+def upsample(a, px):
+    # bilinear, tileable
+    n = a.shape[0]
+    t = (np.arange(n * px) / px)
+    i0 = np.floor(t).astype(int) % n; i1 = (i0 + 1) % n; f = t - np.floor(t)
+    f = f * f * (3 - 2 * f)
+    rows = a[i0] * (1 - f)[:, None] + a[i1] * f[:, None]
+    return rows[:, i0] * (1 - f)[None, :] + rows[:, i1] * f[None, :]
+def blur(a, k=2):
+    for _ in range(k):
+        a = (a + np.roll(a, 1, 0) + np.roll(a, -1, 0) + np.roll(a, 1, 1) + np.roll(a, -1, 1)) / 5
+    return a
+def noise(scale_px, k=3):
+    return blur(upsample(rng.random((N // scale_px, N // scale_px)), scale_px), 2)
+def norm01(a):
+    return (a - a.min()) / (a.max() - a.min() + 1e-9)
+
+yy, xx = np.mgrid[0:N, 0:N] / N
+def tex_fur():
+    a = rng.random((N, N))
+    for _ in range(14): a = (a + np.roll(a, 1, 0) + np.roll(a, 2, 0)) / 3  # streaks along v
+    a = norm01(a) * 0.7 + norm01(noise(32)) * 0.3
+    return a, a
+def tex_scales(s=10, elong=1.0):
+    h = np.zeros((N, N))
+    cell = N // s
+    for j in range(-1, s + 2):
+        for i in range(-1, s + 2):
+            cx = (i + (0.5 if j % 2 else 0)) * cell
+            cy = j * cell * 0.8 * elong
+            d = np.sqrt(((np.arange(N)[None, :] - cx + N / 2) % N - N / 2) ** 2 + (((np.arange(N)[:, None] - cy + N / 2) % N - N / 2) / elong) ** 2) / (cell * 0.62)
+            h = np.maximum(h, np.clip(1 - d ** 2, 0, 1) * (0.7 + 0.3 * (j % 3) / 2))
+    return norm01(h) * 0.85 + norm01(noise(16)) * 0.15, h
+def tex_feathers():
+    h, _ = tex_scales(7, 1.9)
+    v = np.abs(np.sin(xx * np.pi * 7 * 2)) * 0.15
+    return norm01(h + v), h
+def tex_stone():
+    a = norm01(noise(64)) * 0.5 + norm01(noise(16)) * 0.3 + norm01(noise(4, 1)) * 0.2
+    cracks = np.abs(norm01(noise(32)) - 0.5) < 0.02
+    a = a - cracks * 0.35
+    return norm01(a), a
+def tex_smooth():
+    a = norm01(noise(64)) * 0.6 + norm01(noise(8)) * 0.4
+    return a * 0.4 + 0.6, a * 0.3
+def tex_chitin():
+    a = norm01(np.sin(yy * np.pi * 14) * 0.5 + 0.5) * 0.3 + norm01(noise(32)) * 0.7
+    return a, a
+
+def make_image(name, arr, normal=False):
+    img = bpy.data.images.new(name, N, N, alpha=False)
+    if normal:
+        dx = np.roll(arr, -1, 1) - np.roll(arr, 1, 1)
+        dy = np.roll(arr, -1, 0) - np.roll(arr, 1, 0)
+        k = 3.0
+        n = np.dstack([-dx * k, -dy * k, np.ones_like(arr)])
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        rgb = n * 0.5 + 0.5
+        img.colorspace_settings.name = 'Non-Color'
+    else:
+        v = 0.45 + 0.55 * arr
+        rgb = np.dstack([v, v, v])
+    rgba = np.dstack([rgb, np.ones((N, N))]).astype(np.float32)
+    img.pixels.foreach_set(rgba.ravel())
+    img.file_format = 'PNG'
+    img.pack()
+    return img
+
+def skin_mat(name, gen, rough, metal=0.0):
+    col, h = gen()
+    m = bpy.data.materials.new('skin__' + name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes.get('Principled BSDF')
+    t = nt.nodes.new('ShaderNodeTexImage'); t.image = make_image('tex_' + name, col); t.image.file_format = 'PNG'
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = make_image('nrm_' + name, norm01(h), normal=True)
+    nm = nt.nodes.new('ShaderNodeNormalMap')
+    nt.links.new(tn.outputs['Color'], nm.inputs['Color'])
+    nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
+    b.inputs['Roughness'].default_value = rough
+    b.inputs['Metallic'].default_value = metal
+    return m
+
+lib = part('skins', 'lib')
+for i, (nm, gen, rough, metal) in enumerate([('fur', tex_fur, 0.9, 0), ('scales', tex_scales, 0.45, 0.1), ('feathers', tex_feathers, 0.75, 0), ('stone', tex_stone, 0.95, 0),
+                                               ('metal', tex_smooth, 0.35, 0.8), ('crystal', tex_smooth, 0.1, 0.1), ('slime', tex_smooth, 0.15, 0), ('shell', tex_chitin, 0.4, 0.05)]):
+    m = skin_mat(nm, gen, rough, metal)
+    bm = bmesh.new(); bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=0.05)
+    me = bpy.data.meshes.new('swatch_' + nm); bm.to_mesh(me); bm.free()
+    box_uv(me)
+    ob = bpy.data.objects.new('swatch_' + nm, me); coll.objects.link(ob)
+    me.materials.append(m)
+    ob.parent = lib
+    ob.location = (i * 0.2, 0, -5)
+
+# ---------------------------------------------------------------- export
+parts = [o for o in bpy.data.objects if o.name.startswith('part__')]
+bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_apply=True, export_yup=True, use_selection=False)
+tri = sum(len(o.data.polygons) for o in bpy.data.objects if o.type == 'MESH')
+print('PARTS_OK', len(parts), 'faces', tri, 'file', OUT, os.path.getsize(OUT))

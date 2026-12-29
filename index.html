@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Из слов в существо</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<div id="fx-layer"></div>
+<div id="vignette"></div>
+
+<!-- 1. Главное меню -->
+<section id="menu" class="screen">
+  <div class="menu-box">
+    <h1 class="title">Из слов<br>в существо</h1>
+    <p class="subtitle">Опиши существо словами — и оживи его в сказочном лесу</p>
+    <button id="btn-new" class="big">Новая игра</button>
+    <button id="btn-continue" class="big">Продолжить</button>
+    <button id="btn-settings" class="big">Настройки</button>
+    <button id="btn-exit" class="big">Выход</button>
+    <p id="exit-note" class="note hidden">Можно просто закрыть вкладку или окно браузера. Прогресс сохранён.</p>
+  </div>
+</section>
+
+<!-- 2. Создание существа -->
+<section id="create" class="screen">
+  <div class="create-wrap">
+    <div class="create-left panel">
+      <h2>Опиши своё существо</h2>
+      <textarea id="desc" maxlength="200" placeholder="Например: застенчивая светящаяся лиса, которая умеет телепортироваться"></textarea>
+      <div class="row between"><span id="desc-count" class="note">0 / 200</span>
+        <label class="note">Сид <input id="seed" type="number" min="1" max="999999" value="1"><button id="btn-dice" class="small" title="Случайный сид">🎲</button></label></div>
+      <div id="examples" class="chips"></div>
+      <div class="row">
+        <button id="btn-create" class="big accent">Создать</button>
+        <button id="btn-back-menu" class="big">Назад</button>
+      </div>
+      <div id="ai-status" class="note"></div>
+    </div>
+    <div class="create-right panel hidden" id="preview-panel">
+      <div class="preview-top">
+        <div class="canvas-box"><canvas id="preview-canvas"></canvas><div class="note center">Потяни мышью, чтобы повернуть</div></div>
+        <div class="preview-info">
+          <h2 id="pv-name"></h2>
+          <div id="pv-warn"></div>
+          <h3>Как ИИ понял описание</h3>
+          <h4>Внешность</h4><ul id="pv-look"></ul>
+          <h4>Способности</h4><ul id="pv-abil"></ul>
+        </div>
+      </div>
+      <div class="preview-bottom">
+        <div><h4>Характер</h4><div id="pv-axes" class="bars"></div><p id="pv-beh" class="note"></p></div>
+        <div><h4>Статы (бюджет 30 очков)</h4><div id="pv-stats" class="bars"></div></div>
+      </div>
+      <div class="row">
+        <button id="btn-reroll" class="big">Пересоздать</button>
+        <button id="btn-go" class="big accent">В мир</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. HUD -->
+<section id="hud" class="screen">
+  <div id="hud-tl">
+    <div id="hud-name"></div>
+    <div class="bar hp"><div id="hp-fill"></div><span id="hp-text"></span></div>
+    <div class="bar en"><div id="en-fill"></div><span id="en-text"></span></div>
+    <div class="row small-gap"><span id="lvl"></span><div class="bar xp"><div id="xp-fill"></div></div></div>
+    <div id="food" class="note"></div>
+    <div id="points-hint" class="note hidden"></div>
+  </div>
+  <div id="hud-target" class="panel hidden">
+    <div id="tg-name"></div>
+    <div id="tg-att" class="note"></div>
+    <div class="bar hp small"><div id="tg-hp"></div></div>
+    <div class="row small-gap"><span class="note">Дружба</span><div class="bar fr small"><div id="tg-fr"></div></div></div>
+  </div>
+  <div id="prompt" class="hidden"></div>
+  <div id="abilities"></div>
+  <div id="toasts"></div>
+  <div id="fps" class="hidden"></div>
+  <div id="click-hint" class="hidden">Кликни по экрану, чтобы управлять камерой мышью</div>
+</section>
+
+<!-- 4. Карточка существа -->
+<section id="card" class="screen overlay">
+  <div class="panel card-box">
+    <div class="row between"><h2 id="cd-name"></h2><button id="btn-card-close" class="small">Закрыть (Tab)</button></div>
+    <p id="cd-desc" class="note"></p>
+    <div class="card-cols">
+      <div>
+        <h3>Статы <span id="cd-points" class="badge"></span></h3>
+        <div id="cd-stats"></div>
+        <h3>Уровень</h3>
+        <div id="cd-level"></div>
+      </div>
+      <div>
+        <h3>Способности</h3>
+        <div id="cd-abil"></div>
+        <p class="note">Новые способности открываются на уровнях 3, 5, 8, 11, 14…</p>
+      </div>
+      <div>
+        <h3>Характер</h3>
+        <div id="cd-axes" class="bars"></div>
+        <h3>Друзья</h3>
+        <div id="cd-friends" class="note"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Пауза -->
+<section id="pause" class="screen overlay">
+  <div class="menu-box panel">
+    <h2>Пауза</h2>
+    <button id="btn-resume" class="big accent">Продолжить</button>
+    <button id="btn-p-settings" class="big">Настройки</button>
+    <button id="btn-save" class="big">Сохранить</button>
+    <button id="btn-to-menu" class="big">Выйти в меню</button>
+    <p id="save-note" class="note"></p>
+  </div>
+</section>
+
+<!-- Настройки -->
+<section id="settings" class="screen overlay">
+  <div class="panel settings-box">
+    <div class="row between"><h2>Настройки</h2><button id="btn-set-back" class="small">Назад</button></div>
+    <div class="settings-cols">
+      <div>
+        <h3>Графика</h3>
+        <label>Качество <select id="set-quality"><option value="low">Низкое</option><option value="medium">Среднее</option><option value="high">Высокое (тени)</option></select></label>
+        <p class="note">Полностью применяется при следующем входе в мир.</p>
+        <label><input type="checkbox" id="set-fps"> Показывать FPS</label>
+        <h3>Звук</h3>
+        <label>Громкость <input type="range" id="set-volume" min="0" max="1" step="0.05"></label>
+        <h3>Камера</h3>
+        <label>Чувствительность <input type="range" id="set-sens" min="0.3" max="2.5" step="0.1"></label>
+        <label><input type="checkbox" id="set-invert"> Инвертировать ось Y</label>
+        <h3>ИИ для описаний</h3>
+        <label>Режим <select id="set-ai"><option value="local">Локальный (без интернета)</option><option value="claude">Claude (нужен API-ключ)</option></select></label>
+        <div id="ai-claude-box">
+          <label>API-ключ Anthropic <input type="password" id="set-key" placeholder="sk-ant-…" autocomplete="off"></label>
+          <label>Модель <input type="text" id="set-model"></label>
+          <p class="note">Ключ хранится только в этом браузере. Если Claude не ответит за 9 секунд, описание разберёт локальный ИИ.</p>
+        </div>
+      </div>
+      <div>
+        <h3>Управление</h3>
+        <p class="note">Нажми на кнопку, затем клавишу, кнопку мыши или кнопку геймпада.</p>
+        <table id="binds"></table>
+        <button id="btn-binds-reset" class="small">Сбросить управление</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="loading" class="hidden"><div class="spinner"></div><div id="loading-text"></div></div>
+
+<script src="lib/three.min.js"></script>
+<script src="lib/GLTFLoader.js"></script><script src="lib/SkeletonUtils.js"></script>
+<script src="js/core.js"></script>
+<script src="js/data.js"></script>
+<script src="js/passport.js"></script>
+<script src="js/model.js"></script>
+<script src="js/assets.js"></script>
+<script src="js/input.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/world.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/creature.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+<script>
+  window.addEventListener('load', function () {
+    if (!window.THREE) { document.body.innerHTML = '<p style="color:#fff;padding:40px">Не удалось загрузить lib/three.min.js</p>'; return; }
+    window.game = new G.Game();
+    G.Assets.load(function (t) { game.ui.setLoading(t); }).finally(function () { game.ui.setLoading(null); });
+  });
+</script>
+</body>
+</html>
