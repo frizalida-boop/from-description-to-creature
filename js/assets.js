@@ -143,15 +143,15 @@ G.Assets = {
       }
       return best;
     };
-    const P = p.parts;
+    const P = p.parts, body = pick('body_' + p.body), plume = body === 'plumewyrm';
     return {
       npc: this.npcReady ? pick('npc', true) : null,
-      body: pick('body_' + p.body),
-      head: pick('head', true),
+      body,
+      head: plume && !(wish && wish.head) ? 'plumecrest' : pick('head', true),
       ears: P.ears !== 'none' ? pick('ears', true) : null,
       horns: P.horns !== 'none' ? pick('horns', true) : null,
-      tail: P.tail !== 'none' ? pick('tail', true) : null,
-      wings: P.wings ? pick('wings', true) : null,
+      tail: P.tail !== 'none' ? (plume && !(wish && wish.tail) ? 'plumewyrm' : pick('tail', true)) : null,
+      wings: P.wings ? (plume && !(wish && wish.wings) ? 'armfeather' : pick('wings', true)) : null,
       leg: pick('leg', true), arm: pick('arm', true), fin: pick('fin', true),
     };
   },

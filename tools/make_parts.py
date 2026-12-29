@@ -883,6 +883,109 @@ def plumed(p):
         feather('fan_tip', (math.sin(a) * 0.26, -1.12 - math.cos(a) * 0.26), a, 0.14, 0.046, 'secondary', p, -0.072)
 tail('plumed', 'sky,magic,proud,night', 'dragon,phoenix', 'quadruped,bird,biped', plumed)
 
+# ---- feathered wyrm set (body, head, tail): long slim dragon covered in layered two-tone feathers
+def plumewyrm_body():
+    hip, L, gi, neck = 0.52, 1.9, 0.16, 0.72
+    p = quad_body('plumewyrm', 'phoenix', 'feathers,sky,night,magic', hip=hip, length=L, girth=gi, neck=neck, chest_up=0.06)
+    ny, nz = hip + 0.22 + neck * 0.75, L * 0.42 + neck * 0.42
+    sy, sz = hip + gi + 0.06, L * 0.3
+    # mane: long feathers down the back of the neck, sweeping back and up
+    for i in range(9):
+        t = i / 8
+        y, z = ny + (sy - ny) * t, nz + (sz - nz) * t
+        vfeather2('mane', y, -0.05 + 0.25 * (1 - t), 0.36 + 0.14 * t, 0.05, p, x=0.0, bz=z - 0.03, tip=0.42)
+        for s in (-1, 1):
+            vfeather2('mane', y - 0.05, 0.35 + 0.2 * t, 0.26 + 0.12 * t, 0.045, p, x=s * gi * 0.55, bz=z - 0.04, tip=0.42)
+    # plumes along the spine
+    for i in range(8):
+        t = i / 7
+        z = sz - t * (L * 0.75)
+        vfeather2('plume', hip + gi + 0.02, 0.05 - 0.1 * (i % 2), 0.36 - 0.1 * t, 0.055, p, x=0.0, bz=z, tip=0.42)
+    # feathers hanging down the flanks like a cloak
+    for i in range(7):
+        t = i / 6
+        z = sz - 0.05 - t * (L * 0.7)
+        for s in (-1, 1):
+            vfeather2('cloak', hip + gi * 0.5, 0.75 + 0.2 * t, 0.32 - 0.08 * abs(t - 0.4), 0.065, p, x=s * (gi * 1.02), bz=z, tip=0.42)
+plumewyrm_body()
+
+def plumecrest(p):
+    # swept-back feather crest, cheek feathers and small brow spikes
+    for i in range(6):
+        vfeather2('crest', 0.14 - 0.012 * i, 0.35 + 0.08 * i, 0.5 - 0.04 * i, 0.045, p, x=0.0, bz=0.06 - 0.03 * i, tip=0.42)
+    for s in (-1, 1):
+        for j in range(3):
+            vfeather2('cheek', 0.02 - 0.03 * j, 0.15 + 0.15 * j, 0.24 - 0.04 * j, 0.035, p, x=s * (0.085 + 0.004 * j), bz=0.06 - 0.02 * j)
+        prim('brow', 'cone', (s * 0.055, 0.12, 0.16), (0.014, 0.06, 0.014), 'horn', p, rot=(-1.3, 0, s * 0.3), seg=6)
+head('plumecrest', 'dragon,phoenix', 'sky,night,magic,predator', 'quadruped,biped,serpent', ((0, 0.05, 0.08), 0.11), [(0, 0.03, 0.24, 0.07), (0, 0.01, 0.38, 0.045)], (0.065, 0.09, 0.19, 0.016), (0, 0.14, 0.04), (0, 0.15, 0.09),
+     jaw=[(0, -0.035, 0.15, 0.055), (0, -0.03, 0.36, 0.03)], extra=plumecrest)
+
+def plumewyrm_tail(p):
+    pts = [(0, 0, 0, 0.1), (0, -0.03, -0.45, 0.065), (0, -0.05, -0.95, 0.04), (0, -0.04, -1.45, 0.02), (0, -0.02, -1.75, 0.008)]
+    chain('tail', pts, 'primary', p)
+    # banded tufts: pairs of long feathers along the tail, each dark with a pale tip
+    for i in range(10):
+        t = (i + 1) / 11
+        z, y = -1.7 * t, -0.05 * math.sin(t * math.pi)
+        L = 0.26 + 0.12 * math.sin(t * math.pi)
+        for s in (-1, 1):
+            a = s * (1.1 - 0.5 * t)
+            feather('tuft', (s * 0.02, z), a, L, 0.045, 'primary', p, y + 0.01)
+            dx, dz = math.sin(a), -math.cos(a)
+            feather('tuft_tip', (s * 0.02 + dx * L * 0.6, z + dz * L * 0.6), a, L * 0.4, 0.042, 'secondary', p, y + 0.014)
+        vfeather2('ridge', y + 0.05, -0.2, 0.16, 0.035, p, x=0.0, bz=z)
+    for a in (-0.4, -0.15, 0.15, 0.4):
+        feather('fan', (0, -1.7), a, 0.45, 0.055, 'primary', p, -0.02)
+        feather('fan_tip', (math.sin(a) * 0.28, -1.7 - math.cos(a) * 0.28), a, 0.17, 0.05, 'secondary', p, -0.017)
+tail('plumewyrm', 'sky,night,magic', 'dragon,phoenix', 'quadruped,biped', plumewyrm_tail)
+
+# ---- original sleek dragon "moonblade": low, smooth, long blade horns, dorsal blade plates, crescent tail blade; dark and pale versions
+def sleek_body(pid):
+    hip, L, gi = 0.5, 1.45, 0.21
+    p = quad_body(pid, '', 'night,stealth,agile,predator,sky', hip=hip, length=L, girth=gi, neck=0.32, chest_up=0.04)
+    top = hip + gi * 0.95
+    # small blade plates down the spine, raked back
+    for i in range(7):
+        z = L * 0.3 - i * L * 0.12
+        h = 0.07 + 0.02 * math.sin(i / 6 * math.pi)
+        panel('blade', [(0, top - 0.01, z + 0.04), (0, top + h, z - 0.06), (0, top - 0.01, z - 0.05)], 'secondary', p, thick=0.008)
+    # chevron markings across the back and shoulders
+    for i in range(5):
+        z = L * 0.22 - i * L * 0.16
+        for s in (-1, 1):
+            panel('mark', [(s * 0.02, top + 0.012, z), (s * gi * 0.85, top - gi * 0.25, z - 0.09), (s * gi * 0.8, top - gi * 0.3, z - 0.05), (s * 0.02, top + 0.012, z + 0.035)], 'secondary', p, thick=0.004)
+    # elbow spurs
+    for s in (-1, 1):
+        prim('spur', 'cone', (s * gi * 0.85, hip - 0.05, L * 0.26), (0.016, 0.08, 0.016), 'horn', p, rot=(-2.2, 0, -s * 0.4), seg=6)
+sleek_body('moonblade_dark')
+sleek_body('moonblade_pale')
+
+def bladehorn(p):
+    # two pairs of long flat horns swept straight back, and a row of small blades down the snout
+    for s in (-1, 1):
+        for (y0, z0, L, sp) in [(0.13, 0.04, 0.34, 0.05), (0.07, 0.0, 0.24, 0.09)]:
+            panel('horn', [(s * sp, y0, z0 + 0.04), (s * (sp + 0.04), y0 + 0.05, z0 - L), (s * (sp + 0.02), y0 - 0.02, z0 - L * 0.6), (s * sp, y0 - 0.02, z0)], 'horn', p, thick=0.012, side=True)
+        panel('mark', [(s * 0.05, 0.1, 0.26), (s * 0.08, 0.08, 0.12), (s * 0.075, 0.06, 0.12), (s * 0.045, 0.085, 0.26)], 'secondary', p, thick=0.004)
+    for i in range(3):
+        z = 0.3 - i * 0.09
+        panel('blade', [(0, 0.08 + 0.01 * i, z + 0.03), (0, 0.13 + 0.015 * i, z - 0.04), (0, 0.08 + 0.01 * i, z - 0.04)], 'secondary', p, thick=0.006)
+head('bladehorn', '', 'night,stealth,predator', 'quadruped,serpent', ((0, 0.05, 0.08), 0.12), [(0, 0.03, 0.25, 0.075), (0, 0.01, 0.42, 0.04)], (0.075, 0.085, 0.18, 0.022), (0, 0.14, 0.03), (0, 0.15, 0.06),
+     jaw=[(0, -0.04, 0.15, 0.065), (0, -0.035, 0.4, 0.03)], extra=bladehorn)
+
+def crescent_tail(p):
+    chain('tail', [(0, 0, 0, 0.12), (0, -0.02, -0.4, 0.08), (0, -0.03, -0.85, 0.045), (0, -0.02, -1.25, 0.02)], 'primary', p)
+    for i in range(5):  # bands of the second colour
+        z = -0.25 - i * 0.22
+        r = 0.115 - i * 0.018
+        chain('band', [(0, -0.02, z + 0.025, r * 1.04), (0, -0.02, z - 0.025, r * 1.03)], 'secondary', p, levels=1)
+    # crescent blade at the tip, standing upright
+    outer = [(-0.02 + 0.22 * math.sin(a), -1.22 - 0.22 * math.cos(a) + 0.05) for a in [math.pi * (0.1 + 0.8 * k / 10) for k in range(11)]]
+    inner = [(-0.02 + 0.13 * math.sin(a), -1.16 - 0.13 * math.cos(a) + 0.05) for a in [math.pi * (0.9 - 0.8 * k / 10) for k in range(11)]]
+    flat('crescent', [(y, z) for (y, z) in outer + inner], 'secondary', p, thick=0.012, axis='yz', z=0.0)
+    for s in (-1, 1):
+        panel('fin', [(0, -0.02, -1.0), (s * 0.16, -0.03, -1.12), (s * 0.05, -0.02, -1.15)], 'secondary', p, thick=0.006)
+tail('crescent', 'night,stealth,agile', '', 'quadruped', crescent_tail)
+
 # manes at the neck socket (ring around the neck)
 def mane(pid, tags, build):
     p = part('mane', pid, tags, ''); build(p); return p

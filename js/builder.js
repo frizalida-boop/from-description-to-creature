@@ -29,7 +29,7 @@ G.PART_NAMES = {
   leonine: 'львиная', basilisk: 'василиск', griffin: 'грифон', kirin: 'цилинь', frilled: 'с воротником', crested: 'с гребнем', horncrown: 'корона рогов', multieye: 'многоглазая',
   // ноги, руки
   bigcat: 'большой кошки', canid: 'волчьи', horse: 'конские', dragonleg: 'тяжёлые драконьи', frog: 'лягушачьи', raptorleg: 'хищной птицы', insectleg: 'насекомого', bear: 'медвежьи',
-  paws: 'лапы с подушечками', talons: 'когти-хваталки', hooves: 'копыта', pads: 'перепончатые пальцы', dragonclaw: 'драконьи когти', hook: 'крючок насекомого', climbclaws: 'когти-крючья (лазать по скалам)', plumed: 'с перьями',
+  paws: 'лапы с подушечками', talons: 'когти-хваталки', hooves: 'копыта', pads: 'перепончатые пальцы', dragonclaw: 'драконьи когти', hook: 'крючок насекомого', climbclaws: 'когти-крючья (лазать по скалам)', plumewyrm: 'пернатый змей', plumecrest: 'пернатый гребень', moonblade_dark: 'лунный клинок, тёмный', moonblade_pale: 'лунный клинок, светлый', bladehorn: 'рога-клинки', crescent: 'с серпом на конце', plumed: 'с перьями',
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
 };
 G.BODY_NAMES = { quadruped: 'четвероногое', bird: 'птица', serpent: 'змея', fish: 'рыба', insect: 'насекомое', biped: 'двуногое' };
@@ -72,7 +72,15 @@ G.Builder = {
     box.innerHTML = h;
     const sel = document.getElementById('b-body');
     sel.value = 'quadruped|feline';
-    sel.addEventListener('change', () => { this.fillSlots(); this.changed(); });
+    sel.addEventListener('change', () => {
+      this.fillSlots();
+      // пернатый змей сразу получает свой комплект: голову, хвост и перьевые крылья на лапах
+      const kit = { 'quadruped|plumewyrm': [['b-head', 'plumecrest'], ['b-tail', 'plumewyrm'], ['b-wings', 'armfeather'], ['b-leg', 'dragonleg'], ['b-skin', 'feathers']],
+        'quadruped|moonblade_dark': [['b-head', 'bladehorn'], ['b-tail', 'crescent'], ['b-wings', 'wyvern'], ['b-leg', 'bigcat'], ['b-skin', 'scales'], ['b-ears', ''], ['b-c0', '#17181f'], ['b-c1', '#5fd4ff']],
+        'quadruped|moonblade_pale': [['b-head', 'bladehorn'], ['b-tail', 'crescent'], ['b-wings', 'wyvern'], ['b-leg', 'bigcat'], ['b-skin', 'scales'], ['b-ears', ''], ['b-c0', '#e8eaf0'], ['b-c1', '#39425a']] }[sel.value];
+      if (kit) kit.forEach(([id, v]) => { const s = document.getElementById(id); if (s && (s.tagName !== 'SELECT' || [...s.options].some(o => o.value === v))) s.value = v; });
+      this.changed();
+    });
     box.querySelectorAll('select:not(#b-body), input').forEach(el => el.addEventListener('input', () => this.changed()));
     this.fillSlots();
     const pick = (id, v) => { const s = document.getElementById(id); if ([...s.options].some(o => o.value === v)) s.value = v; };
