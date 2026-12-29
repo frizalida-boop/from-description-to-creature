@@ -969,7 +969,7 @@ def bladehorn(p):
     for i in range(3):
         z = 0.3 - i * 0.09
         panel('blade', [(0, 0.08 + 0.01 * i, z + 0.03), (0, 0.13 + 0.015 * i, z - 0.04), (0, 0.08 + 0.01 * i, z - 0.04)], 'secondary', p, thick=0.006)
-head('bladehorn', '', 'night,stealth,predator', 'quadruped,serpent', ((0, 0.05, 0.08), 0.12), [(0, 0.03, 0.25, 0.075), (0, 0.01, 0.42, 0.04)], (0.075, 0.085, 0.18, 0.022), (0, 0.14, 0.03), (0, 0.15, 0.06),
+head('bladehorn', '', 'night,stealth,predator', 'quadruped,serpent', ((0, 0.05, 0.08), 0.12), [(0, 0.03, 0.25, 0.075), (0, 0.01, 0.42, 0.04)], (0.075, 0.085, 0.17, 0.028), (0, 0.14, 0.03), (0, 0.15, 0.06),
      jaw=[(0, -0.04, 0.15, 0.065), (0, -0.035, 0.4, 0.03)], extra=bladehorn)
 
 def crescent_tail(p):
@@ -988,15 +988,24 @@ tail('crescent', 'night,stealth,agile', '', 'quadruped', crescent_tail)
 
 # ---- moon blade set: its own wings, legs and feet
 def moonwing(p):
-    membrane(p, span=1.2, finger=4, a0=1.62, spread=1.3, flen=0.66)
-    sh, wr = (0.05, 0.0, 0.0), (0.6, 0.15, 0.07)
-    # a curved blade spur on the wrist, pointing back
-    panel('spur', [(wr[0] - 0.02, wr[1] + 0.02, wr[2]), (wr[0] + 0.04, wr[1] + 0.05, wr[2] - 0.05), (wr[0] + 0.03, wr[1] + 0.03, wr[2] - 0.2), (wr[0] + 0.0, wr[1] + 0.02, wr[2] - 0.05)], 'horn', p, thick=0.01)
-    # stripe markings along the leading edge in the second colour
-    for k in range(4):
-        u = 0.15 + 0.2 * k
+    # big gliding wings: long graceful fingers, a blade spur at the wrist, stripes on the leading edge,
+    # and spots in the second colour that run out along each finger to the wing edge
+    span, a0, spread, flen = 1.4, 1.62, 1.3, 0.7
+    membrane(p, span=span, finger=4, a0=a0, spread=spread, flen=flen)
+    sh, wr = (0.05, 0.0, 0.0), (span * 0.5, 0.15, 0.07)
+    panel('spur', [(wr[0] - 0.02, wr[1] + 0.02, wr[2]), (wr[0] + 0.04, wr[1] + 0.05, wr[2] - 0.05), (wr[0] + 0.03, wr[1] + 0.03, wr[2] - 0.22), (wr[0] + 0.0, wr[1] + 0.02, wr[2] - 0.05)], 'horn', p, thick=0.01)
+    for k in range(5):
+        u = 0.12 + 0.18 * k
         x, y, z = sh[0] + (wr[0] - sh[0]) * u, sh[1] + (wr[1] - sh[1]) * u + 0.02, sh[2] + (wr[2] - sh[2]) * u
-        panel('mark', [(x - 0.03, y + 0.005, z + 0.015), (x + 0.03, y + 0.005, z + 0.015), (x + 0.015, y, z - 0.08), (x - 0.045, y, z - 0.08)], 'secondary', p, thick=0.004)
+        panel('mark', [(x - 0.03, y + 0.005, z + 0.015), (x + 0.03, y + 0.005, z + 0.015), (x + 0.015, y, z - 0.09), (x - 0.045, y, z - 0.09)], 'secondary', p, thick=0.004)
+    for i in range(4):
+        a = a0 - i * (spread / 3); L = span * (flen - 0.05 * i); d = (math.sin(a), -math.cos(a))
+        for j, u in enumerate((0.45, 0.62, 0.78, 0.92)):
+            r = 0.028 - 0.004 * j
+            off = 0.05 + 0.02 * j            # just behind the finger, on the skin
+            cx, cz = wr[0] + d[0] * L * u - d[1] * off, wr[2] + d[1] * L * u + d[0] * off
+            cy = wr[1] + 0.03 * math.sin(u * math.pi) - (0.02 + 0.03 * i) * u * u + 0.012
+            panel('spot', [(cx + r * math.cos(q), cy, cz + r * math.sin(q)) for q in [k2 / 8 * math.tau for k2 in range(8)]], 'secondary', p, thick=0.003)
 wings('moonwing', 'night,stealth,sky', '', moonwing)
 
 def moonleg_x(p):
