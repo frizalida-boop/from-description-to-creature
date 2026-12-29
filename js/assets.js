@@ -401,8 +401,64 @@ G._solveLeg = function (L, T, right, k) {
 
 // Процедурная анимация костей: ноги ставятся на землю (IK), настоящие аллюры (шаг, рысь, галоп),
 // вес тела, инерция хвоста и ушей, челюсть, моргание, взмахи крыльев с запаздыванием кончиков.
-G.animateSkinned = function (rig, s, dt) {
-  const B = rig.bones, a = s.axes || {}, mv = s.move || 0, t = s.time || 0, st = rig.st;
+// ---------- Походка и хвост у каждого вида свои ----------
+G.STYLE_MOD = {
+  walk: {}, trot: { trotAt: 0.3 }, stalk: { crouch: 0.12, freq: 0.8, head: 0.18, gallopAt: 1.05 },
+  lumber: { freq: 0.75, roll: 3, sway: 0.18 }, scurry: { freq: 1.8, stride: 0.6 }, sprawl: { und: 5, freq: 1.2, stride: 0.8, roll: 0.5, crouch: 0.06 },
+  crawl: { und: 3, freq: 0.55, bob: 0.3, crouch: 0.1 }, bound: { gallopAt: 0.6, bob: 2.2, lift: 1.7 }, prowl: { freq: 0.85, und: 2.5, crouch: 0.05, head: 0.1, sway: 0.08 },
+  hop: { hop: 1, hopF: 2.4, hopH: 0.75 }, leap: { hop: 1, hopF: 1.3, hopH: 1.5 }, birdhop: { hop: 1, hopF: 3.0, hopH: 0.3 },
+  waddle: { roll: 4.5, freq: 1.25 }, stomp: { freq: 0.7, bob: 2.5, roll: 2 }, strut: { headBob: 1 }, skitter: { freq: 1.8 }, flutter: {},
+};
+G.MOVE_STYLE_NAMES = { auto: 'как у вида', walk: 'спокойный шаг', trot: 'лёгкая рысь (лиса)', stalk: 'крадётся (кошка)', lumber: 'вперевалку тяжело (медведь)', scurry: 'семенит (мышь)', sprawl: 'извивается (ящерица)', crawl: 'ползёт медленно (черепаха)', bound: 'скачет галопом (олень)', prowl: 'тяжёлая поступь (дракон)', hop: 'прыжками (кролик)', leap: 'большими прыжками (лягушка)', birdhop: 'подпрыгивает (птица)', waddle: 'переваливается (гном)', stomp: 'топает (голем)', strut: 'важно вышагивает', skitter: 'быстро перебирает лапками' };
+G.SPECIES_STYLE = { fox: 'trot', wolf: 'trot', dog: 'trot', cat: 'stalk', lynx: 'stalk', bear: 'lumber', rabbit: 'hop', deer: 'bound', unicorn: 'bound', dragon: 'prowl', lizard: 'sprawl', turtle: 'crawl', hedgehog: 'scurry', mouse: 'scurry', frog: 'leap', owl: 'birdhop', bird: 'birdhop', phoenix: 'strut', bat: 'birdhop', beetle: 'skitter', spider: 'skitter', butterfly: 'flutter', monkey: 'bound', golem: 'stomp', gnome: 'waddle' };
+G.SPECIES_TAIL = { dog: 'wag', fox: 'level', wolf: 'level', cat: 'swish', lynx: 'flick', bear: 'stub', rabbit: 'flick', deer: 'flick', unicorn: 'swish', dragon: 'drag', lizard: 'drag', turtle: 'drag', hedgehog: 'stub', mouse: 'swish', frog: 'stub', monkey: 'curl', golem: 'stub' };
+G.PART_TAIL = { plume: 'wag', whip: 'swish', reptile: 'drag', spade: 'drag', stub: 'flick', puff: 'flick', fan: 'level', club: 'drag', scorpion: 'raised', feather: 'level', double: 'wag' };
+G.moveStyle = function (p) {
+  if (p.moveStyle && p.moveStyle !== 'auto') return p.moveStyle;
+  if (!p.builder && G.SPECIES_STYLE[p.species]) return G.SPECIES_STYLE[p.species];
+  return { bird: 'birdhop', insect: 'skitter' }[p.body] || 'walk';
+};
+G.tailStyle = function (p) {
+  const pt = p.parts3d && p.parts3d.tail;
+  if (p.builder && G.PART_TAIL[pt]) return G.PART_TAIL[pt];
+  return G.SPECIES_TAIL[p.species] || G.PART_TAIL[pt] || 'wag';
+};
+// Прыжковая походка: дуга тела и поджатые лапы. Возвращает {arc, air, crouch, pitch}.
+G.hopCycle = function (st, SM, A, air, dt) {
+  if (!SM.hop || air || A < 0.05) { st.hp = 0; return { arc: 0, air: false, crouch: 0, pitch: 0 }; }
+  st.hp = ((st.hp || 0) + dt * SM.hopF * (0.6 + 0.6 * A)) % 1;
+  const u = st.hp, fa = 0.55;
+  if (u < fa) { const arc = Math.sin(u / fa * Math.PI); return { arc: arc * A, air: arc > 0.08, crouch: 0, pitch: -Math.cos(u / fa * Math.PI) * 0.18 * A }; }
+  return { arc: 0, air: false, crouch: Math.sin((u - fa) / (1 - fa) * Math.PI) * 0.22 * A, pitch: 0 };
+};
+// Приставные крылья (детали): в покое сложены вдоль тела, в полёте — взмахи с быстрым ударом вниз.
+G.animBoltWing = function (w, s, t, dt, body) {
+  const sd = w.userData.side, st = w.userData.ws || (w.userData.ws = { fo: 1, fp: Math.random(), bs: w.scale.x });
+  w.rotation.order = 'YZX';
+  const flying = s.air || s.glide || s.fly;
+  const open = flying || s.act === 'cast' || s.act === 'roar' || s.act === 'takeoff';
+  st.fo = G.damp(st.fo, open ? 0 : 1, 5, dt);
+  const fo = st.fo;
+  let flap = 0, sweep = 0;
+  if (body === 'insect') {
+    flap = flying ? Math.sin(t * 38) * 0.6 : Math.sin(t * 1.1) * 0.08;
+    w.rotation.z = sd * flap * (1 - fo * 0.5); w.rotation.y = sd * 1.25 * fo; w.scale.x = st.bs;
+    return;
+  }
+  if (flying && !s.glide) {
+    st.fp = (st.fp + dt * (s.fly && (s.vy || 0) < 1 ? 2.6 : 3.8)) % 1;
+    const u = st.fp, down = 0.42;
+    flap = (u < down ? 1 - 2 * G.smooth01(u / down) : -1 + 2 * G.smooth01((u - down) / (1 - down))) * 0.85;
+    sweep = u >= down ? Math.sin((u - down) / (1 - down) * Math.PI) * 0.35 : 0;
+  } else if (s.glide) flap = 0.05 + Math.sin(t * 2.2) * 0.04;
+  else if (open) flap = 0.35 + Math.sin(t * 9) * 0.12;
+  const breathe = Math.sin(t * 1.6) * 0.02;
+  w.rotation.z = sd * (flap * (1 - fo) + (-0.22 + breathe) * fo);
+  w.rotation.y = sd * (1.4 * fo + sweep * (1 - fo));
+  w.scale.x = st.bs * (1 - 0.42 * fo);
+};
+
+G.animateSkinned = function (rig, s, dt) {  const B = rig.bones, a = s.axes || {}, mv = s.move || 0, t = s.time || 0, st = rig.st;
   dt = Math.min(dt || 0.016, 0.05);
   const q = G._aq || (G._aq = new THREE.Quaternion());
   const pose = (b, x, y, z) => {
@@ -428,15 +484,17 @@ G.animateSkinned = function (rig, s, dt) {
   const spd = s.spd !== undefined ? s.spd : mv * 3;
   const vEff = Math.max(spd, Math.min(Math.abs(turn), 4) * legW * 0.25);
   const quad = body === 'quadruped';
-  const mode = quad ? (mv > 1.0 ? 'gallop' : mv > 0.55 ? 'trot' : 'walk') : (mv > 0.9 ? 'run' : 'walk');
-  const S0 = legW * { walk: 0.75, trot: 1.0, gallop: 1.6, run: 1.25 }[mode];
+  const sty = s.style || 'walk', SM = G.STYLE_MOD[sty] || {}, tst = s.tailStyle || 'wag';
+  const mode = quad ? (mv > (SM.gallopAt || 1.0) ? 'gallop' : mv > (SM.trotAt || 0.55) ? 'trot' : 'walk') : (mv > 0.9 ? 'run' : 'walk');
+  const S0 = legW * { walk: 0.75, trot: 1.0, gallop: 1.6, run: 1.25 }[mode] * (SM.stride || 1);
   const duty = { walk: 0.64, trot: 0.48, gallop: 0.36, run: 0.4 }[mode];
   const vRef = S0 * 1.25;
   const Aw = air ? 0 : G.clamp(vEff / vRef, 0, 1);
   st.A = G.damp(st.A || 0, Aw, 7, dt);
   const A = st.A;
-  const S = S0 * Math.max(A, 0.001);
-  const freq = vEff < vRef ? 1.25 : vEff / S0;
+  const S = SM.hop ? 0.0001 : S0 * Math.max(A, 0.001);
+  const freq = (vEff < vRef ? 1.25 : vEff / S0) * (SM.freq || 1);
+  const HP = G.hopCycle(st, SM, A, air, dt);
   st.gp = ((st.gp || 0) + dt * freq * (A > 0.01 ? 1 : 0)) % 1;
   st.duty = G.damp(st.duty || duty, duty, 4, dt);
   const gp = st.gp, TAU = Math.PI * 2;
@@ -448,15 +506,17 @@ G.animateSkinned = function (rig, s, dt) {
     const u = (gp + L.off) % 1, du = st.duty;
     let gz, lift = 0, sw = 0;
     if (u < du) gz = S * (0.5 - u / du);
-    else { const s1 = (u - du) / (1 - du), sm = s1 * s1 * (3 - 2 * s1); gz = S * (-0.5 + sm); sw = Math.sin(Math.PI * s1); lift = sw * legW * (mode === 'walk' ? 0.12 : mode === 'gallop' ? 0.26 : 0.18) * A; }
+    else { const s1 = (u - du) / (1 - du), sm = s1 * s1 * (3 - 2 * s1); gz = S * (-0.5 + sm); sw = Math.sin(Math.PI * s1); lift = sw * legW * (mode === 'walk' ? 0.12 : mode === 'gallop' ? 0.26 : 0.18) * A * (SM.lift || 1) * (SM.hop ? 0 : 1); }
     gait[L.k] = { gz, lift, sw, n: S > 1e-4 ? gz / S : 0 };
   }
   // ---------- вес тела: покачивание, крен, приседание
   let bob = 0, roll = 0, pitchB = 0;
   if (mode === 'gallop') { bob = Math.sin(TAU * gp) * legL * 0.07 * A; pitchB = Math.sin(TAU * gp + 1.2) * 0.07 * A; }
-  else { bob = -(0.5 + 0.5 * Math.cos(TAU * 2 * gp)) * legL * (mode === 'trot' || mode === 'run' ? 0.045 : 0.025) * A; roll = Math.sin(TAU * gp) * 0.035 * A; }
+  else { bob = -(0.5 + 0.5 * Math.cos(TAU * 2 * gp)) * legL * (mode === 'trot' || mode === 'run' ? 0.045 : 0.025) * A; roll = Math.sin(TAU * gp) * 0.035 * A * (SM.roll || 1); }
+  bob *= SM.bob || 1;
+  if (SM.hop) { bob = HP.arc * legL * SM.hopH; roll = 0; pitchB = HP.pitch; }
   const sitK = s.idle === 'sit' ? Math.min(1, ie * 3) : 0;
-  const crouch = (s.crouch ? 0.2 : 0) + (s.pose === 'shy' ? 0.05 : 0) + (s.sleep ? 0.42 : 0) + (s.land || 0) * 0.3 + (s.act === 'brace' ? 0.15 * ae : 0) + (s.act === 'jump' && LY.k < 0.3 ? 0.25 * Math.sin(LY.k / 0.3 * Math.PI) : 0) + (s.act === 'takeoff' && LY.k < 0.35 ? 0.25 * Math.sin(LY.k / 0.35 * Math.PI) : 0);
+  const crouch = (s.crouch ? 0.2 : 0) + (s.pose === 'shy' ? 0.05 : 0) + (s.sleep ? 0.42 : 0) + (s.land || 0) * 0.3 + (s.act === 'brace' ? 0.15 * ae : 0) + (s.act === 'jump' && LY.k < 0.3 ? 0.25 * Math.sin(LY.k / 0.3 * Math.PI) : 0) + (s.act === 'takeoff' && LY.k < 0.35 ? 0.25 * Math.sin(LY.k / 0.35 * Math.PI) : 0) + (SM.crouch || 0) * (0.3 + A) + HP.crouch;
   st.crouch = G.damp(st.crouch || 0, crouch, 10, dt);
   const breathe = Math.sin(t * (1.5 + mv * 2.5)) * legL * (0.008 + mv * 0.006);
   const still = A < 0.05 && !air;
@@ -471,14 +531,14 @@ G.animateSkinned = function (rig, s, dt) {
   if (s.pose === 'shy') pitch = 0.35; else if (s.pose === 'angry') pitch = 0.18; else if (s.pose === 'proud') pitch = -0.25;
   if (s.attack > 0) pitch += Math.sin(s.attack * Math.PI) * 0.35;
   if (s.sleep) pitch = 0.5;
-  pitch += LY.pitch - pitchB - (mode === 'walk' ? Math.sin(TAU * 2 * gp) * 0.05 * A : 0);
+  pitch += LY.pitch - pitchB - (mode === 'walk' ? Math.sin(TAU * 2 * gp) * 0.05 * A : 0) + (SM.head || 0) * A + (SM.headBob || body === 'bird' && !SM.hop ? Math.sin(TAU * 2 * gp) * 0.16 * A : 0);
   st.pitch = spring('pitch', pitch + Math.sin(t * 2.1) * 0.02, 70, 13);
-  st.look = spring('look', G.clamp((s.look || 0) + turn * 0.12, -1.2, 1.2), 45, 11);
+  st.look = spring('look', G.clamp((s.look || 0) + turn * 0.12 + Math.sin(TAU * gp) * (SM.sway || 0) * A, -1.2, 1.2), 45, 11);
   // ---------- позвоночник: изгиб в галопе, волна в шаге, поворот в сторону движения
   const yawT = G.clamp(turn * 0.07, -0.25, 0.25);
   if (body !== 'serpent' && body !== 'fish') {
     const fl = mode === 'gallop' ? Math.sin(TAU * gp) * 0.16 * A : 0;
-    const und = Math.sin(TAU * gp) * 0.05 * A;
+    const und = Math.sin(TAU * gp) * 0.05 * A * (SM.und || 1);
     pose(B.spine_0, fl + (s.idle === 'stretch' ? -0.1 * ie : 0), und - yawT * 0.5, roll * 0.5);
     pose(B.spine_1, -fl * 0.7 + (s.idle === 'stretch' ? 0.22 * ie : 0) + Math.sin(t * (1.5 + mv * 2.5)) * 0.01, -und + yawT, 0);
     pose(B.neck, st.pitch * 0.45, st.look * 0.45, 0);
@@ -511,15 +571,19 @@ G.animateSkinned = function (rig, s, dt) {
   ['eye_l', 'eye_r'].forEach(n => { const b = B[n]; if (!b) return; const ay = b.userData.ax.y; const sx = 1 - (1 - lid) * Math.abs(ay.x), sy = 1 - (1 - lid) * Math.abs(ay.y), sz = 1 - (1 - lid) * Math.abs(ay.z); b.scale.set(sx, sy, sz); });
   // ---------- хвост: виляние + пружины с запаздыванием по звеньям
   if (body !== 'fish' && body !== 'serpent') {
-    const wag = (0.12 + Math.max(0, a.playfulness || 0) * 0.3 + (s.happy ? 0.35 : 0)) * (1 - 0.6 * A);
-    const wf = 2.2 + Math.max(0, a.playfulness || 0) * 5 + (s.happy ? 4 : 0);
-    const lift = (s.pose === 'shy' ? -0.5 : s.pose === 'proud' ? 0.3 : 0) + (s.act === 'roar' || s.act === 'spin' ? 0.45 * ae : 0) + (s.fly ? 0.15 : 0) - 0.3 * sitK + (mode === 'gallop' ? 0.25 * A : 0) - (s.sleep ? 0.3 : 0);
+    let wag = (0.12 + Math.max(0, a.playfulness || 0) * 0.3 + (s.happy ? 0.35 : 0)) * (1 - 0.6 * A);
+    let wf = 2.2 + Math.max(0, a.playfulness || 0) * 5 + (s.happy ? 4 : 0);
+    let tl = 0;
+    if (tst === 'swish') { wag = 0.28 + 0.1 * A; wf = 1.4; } else if (tst === 'level') { wag *= 0.5; tl = 0.12; } else if (tst === 'drag') { wag = 0.08; tl = -0.25; }
+    else if (tst === 'curl') tl = 0.45; else if (tst === 'raised') { tl = 0.9; wag = 0.05; } else if (tst === 'stub' || tst === 'flick') wag *= 0.25;
+    if (tst === 'flick') { st.tf = (st.tf === undefined ? 1 : st.tf) - dt; if (st.tf < -1.5 - (rig.npcId || '').length % 3) st.tf = 0.25; if (st.tf > 0) tl += Math.sin(st.tf / 0.25 * Math.PI) * 0.7; }
+    const lift = tl + (s.pose === 'shy' ? -0.5 : s.pose === 'proud' ? 0.3 : 0) + (s.act === 'roar' || s.act === 'spin' ? 0.45 * ae : 0) + (s.fly ? 0.15 : 0) - 0.3 * sitK + (mode === 'gallop' ? 0.25 * A : 0) - (s.sleep ? 0.3 : 0);
     let px = 0, py = 0;
     for (let i = 0; i < 4; i++) {
       const b = B['tail_' + i]; if (!b) break;
       const K = 85 - i * 15, Cd = 9 - i;
-      const tp = (i === 0 ? lift : 0.06) - bobVel * 0.4 + px * 0.35;
-      const ty = Math.sin(t * wf - i * 0.75) * wag * (body === 'insect' ? 0.2 : 0.55) - G.clamp(turn, -3, 3) * 0.06 * (i + 1) + py * 0.35;
+      const tp = (i === 0 ? lift : 0.06 + (tst === 'curl' ? 0.35 : tst === 'raised' ? 0.45 : tst === 'swish' && i >= 2 ? 0.15 : 0)) - bobVel * 0.4 + px * 0.35;
+      const ty = Math.sin(t * wf - i * 0.75) * wag * (body === 'insect' ? 0.2 : 0.55) * (tst === 'swish' ? 0.5 + i * 0.4 : 1) + (tst === 'drag' ? Math.sin(TAU * gp - i * 0.9) * 0.22 * A : 0) - G.clamp(turn, -3, 3) * 0.06 * (i + 1) + py * 0.35;
       px = spring('tp' + i, tp, K, Cd); py = spring('ty' + i, ty, K, Cd);
       pose(b, px, py, 0);
     }
@@ -572,7 +636,7 @@ G.animateSkinned = function (rig, s, dt) {
       pose(B['leg_' + i + sd + '_0'], 0, sw * 0.35 * Math.max(A, mv), (j ? 1 : -1) * Math.max(0, Math.cos(ph + o)) * 0.3 * Math.max(A, mv));
       pose(B['leg_' + i + sd + '_1'], 0, 0, (j ? 1 : -1) * Math.max(0, Math.cos(ph + o)) * 0.2 * Math.max(A, mv));
     });
-    const fl = s.air || s.fly ? Math.sin(t * 22) * 0.7 : Math.sin(t * 1.2) * 0.1;
+    const fl = s.air || s.fly ? Math.sin(t * 22) * 0.7 : sty === 'flutter' ? (0.5 + 0.5 * Math.sin(t * 1.3)) * 0.9 : Math.sin(t * 1.2) * 0.1;
     pose(B.wing_l_0, 0, 0, -fl); pose(B.wing_r_0, 0, 0, fl);
     pose(B.tail_0, Math.sin(t * 1.7) * 0.04, 0, 0);
   } else if (body === 'fish') {
@@ -587,11 +651,7 @@ G.animateSkinned = function (rig, s, dt) {
     pose(B.head, st.pitch * 0.4, st.look * 0.3 + Math.sin(st.sw + 0.5) * 0.08, 0);
   }
   // приставные крылья
-  for (const w of rig.wings) {
-    const sd = w.userData.side;
-    if (s.air || s.glide) w.rotation.z = sd * Math.sin(t * (s.glide ? 5 : s.fly && s.vy < 1 ? 9 : 14)) * (s.glide ? 0.35 : 0.8);
-    else w.rotation.z = G.damp(w.rotation.z, sd * (s.act === 'cast' || s.act === 'roar' ? 0.1 : 0.9), 6, dt);
-  }
+  for (const w of rig.wings) G.animBoltWing(w, s, t, dt, body);
   if (rig.halo) { const kk = 1 + Math.sin(t * 2.3) * 0.08; rig.halo.material.opacity = 0.45 * kk; }
   // ---------- ноги: IK к земле, в воздухе поджаты
   if (rig.ik && rig.ik.length) {
@@ -600,7 +660,8 @@ G.animateSkinned = function (rig, s, dt) {
     const gq = rig.group.getWorldQuaternion(_iq[0]).clone();
     const right = _iv[7].set(1, 0, 0).applyQuaternion(rig.inst.getWorldQuaternion(_iq[1]));
     const frontUp = s.act === 'roar' || s.act === 'stomp' ? ae * (s.act === 'stomp' && LY.k > 0.55 ? Math.max(0, 1 - (LY.k - 0.55) * 4) : 1) : 0;
-    const airK = spring('airK', air ? 1 : 0, 60, 14);
+    let airK = spring('airK', air ? 1 : 0, 60, 14);
+    if (SM.hop && !air) airK = G.clamp(HP.arc * 1.6, 0, 1);
     for (const L of rig.ik) {
       const g = gait[L.k] || { gz: 0, lift: 0, sw: 0 };
       const rest = rig.inst.localToWorld(_iv[8].copy(L.foot));

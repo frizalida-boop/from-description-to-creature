@@ -1,3 +1,4 @@
+import random
 # Generates the creature part library for the game: assets/creature_parts.glb
 # Run:  blender --background --factory-startup --python tools/make_parts.py
 #
@@ -401,25 +402,89 @@ tail('fishtail', 'water', 'fish', 'fish', lambda p: flat('fin', [(0, 0), (0.0001
 def wings(pid, tags, species, build):
     p = part('wings', pid, tags, species); build(p); return p
 
+def panel(name, pts, mat, parent, thick=0.01):
+    """Non-planar membrane panel from 3D points, slightly thickened."""
+    bm = bmesh.new()
+    vs = [bm.verts.new(G(*q)) for q in pts]
+    f = bm.faces.new(vs)
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    bmesh.ops.translate(bm, vec=G(0, thick, 0), verts=[e for e in r['geom'] if isinstance(e, bmesh.types.BMVert)])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    ob = bpy.data.objects.new(name, me); coll.objects.link(ob)
+    box_uv(me); me.shade_smooth()
+    return finish(ob, mat, parent)
+
+def feather(name, base, ang, L, w, mat, p, y, emarg=0.0):
+    """One feather: ang 0 points backward (-z), positive swings outward (+x). Outer vane narrower, rounded tip."""
+    dx, dz = math.sin(ang), -math.cos(ang)
+    nx, nz = -dz, dx
+    bx, bz = base
+    prof = [(0.0, 0.35), (0.25, 1.0), (0.65, 1.0 - emarg), (0.85, 0.85 - emarg), (0.95, 0.55 - emarg * 0.5), (1.0, 0.15)]
+    outer = [(bx + dx * L * t + nx * w * s * 0.6, bz + dz * L * t + nz * w * s * 0.6) for t, s in prof]
+    inner = [(bx + dx * L * t - nx * w * s, bz + dz * L * t - nz * w * s) for t, s in reversed(prof[:-1])]
+    flat(name, outer + inner, mat, p, thick=0.007, axis='xz', y=y)
+
 def feathered(p, span=0.9):
-    chain('arm', [(0.08, 0, 0, 0.035), (span * 0.4, 0.08, -0.02, 0.028), (span, 0.04, -0.1, 0.012)], 'primary', p, levels=1)
+    """Bird wing: arched arm, secondaries along the forearm, fanned primaries at the hand, two rows of coverts and an alula."""
+    wy = lambda x: 0.07 * math.sin(min(1.0, x / span) * math.pi * 0.85)
+    sh, el, wr, tp = (0.06, 0.0, 0.0), (span * 0.3, wy(span * 0.3), 0.03), (span * 0.58, wy(span * 0.58), 0.06), (span * 0.98, wy(span * 0.98), -0.01)
+    chain('arm', [sh + (0.04,), el + (0.032,), wr + (0.024,), tp + (0.01,)], 'primary', p, levels=1)
+    k = span / 0.9
+    def along(t):  # point on the arm from shoulder (0) to tip (1)
+        pts = [sh, el, wr, tp]; seg = min(2, int(t * 3)); u = t * 3 - seg
+        a, b = pts[seg], pts[seg + 1]
+        return tuple(a[i] + (b[i] - a[i]) * u for i in range(3))
+    # secondaries: forearm, pointing back
     for i in range(9):
-        t = i / 8
-        x = 0.12 + t * (span - 0.1)
-        L = 0.22 + 0.25 * math.sin(t * math.pi * 0.9)
-        flat('feather', [(x - 0.07, 0.02), (x + 0.07, 0.02), (x + 0.1 + t * 0.08, -L), (x + 0.02 + t * 0.08, -L - 0.07), (x - 0.06 + t * 0.06, -L + 0.02)], 'secondary', p, axis='xz', y=0.02 + 0.06 * (1 - t) - 0.01 * i)
+        t = i / 8 * 0.62; q = along(t)
+        feather('secondary', (q[0], q[2] - 0.01), 0.04 + t * 0.3, 0.36 * k * (1 - 0.1 * t), 0.062 * k, 'secondary', p, q[1] - 0.004 * i)
+    # primaries: hand, fanning outward and getting longer, notched tips
+    for i in range(8):
+        t = 0.62 + i / 7 * 0.36; q = along(t)
+        feather('primary', (q[0], q[2] - 0.01), 0.3 + i * 0.15, (0.36 + 0.2 * i / 7) * k, 0.05 * k, 'secondary', p, q[1] - 0.03 - 0.004 * i, emarg=0.25 if i > 3 else 0.0)
+    # greater and lesser coverts on top (body colour)
+    for row, (Lk, wk, dy) in enumerate([(0.42, 1.0, 0.012), (0.24, 0.9, 0.022)]):
+        for i in range(12):
+            t = i / 11 * 0.95; q = along(t)
+            feather('covert', (q[0], q[2] + 0.01), 0.1 + t * 0.5, 0.3 * k * Lk, 0.05 * k * wk, 'primary', p, q[1] + dy)
+    feather('alula', (wr[0], wr[2] + 0.02), 1.2, 0.1 * k, 0.025 * k, 'primary', p, wr[1] + 0.02)
 wings('feathered', 'sky', 'bird,owl,phoenix,unicorn,gnome', feathered)
 
-def membrane(p, span=0.95, finger=4, mat='secondary_membrane'):
+def membrane(p, span=0.95, finger=4, mat='secondary_membrane', tatter=0.0):
+    """Bat/dragon wing: arm to the wrist, long jointed fingers fanning out, scalloped membrane between them,
+    attached to the flank behind; thumb claw at the wrist."""
+    sh, el, wr = (0.05, 0.0, 0.0), (span * 0.3, 0.1, 0.05), (span * 0.5, 0.15, 0.07)
+    chain('arm', [sh + (0.042,), el + (0.032,), wr + (0.025,)], 'primary', p, levels=1)
+    prim('knuckle', 'sphere', wr, (0.03, 0.03, 0.03), 'primary', p, seg=10)
+    prim('thumb', 'cone', (wr[0] + 0.01, wr[1] + 0.02, wr[2] + 0.06), (0.012, 0.035, 0.012), 'horn', p, rot=(math.pi / 2 - 0.3, 0, 0), seg=6)
     tips = []
-    chain('arm', [(0.06, 0, 0, 0.03), (span * 0.35, 0.12, 0.02, 0.025), (span * 0.5, 0.15, 0.0, 0.018)], 'primary', p, levels=1)
     for i in range(finger):
-        a = -0.2 - i * 0.35
-        tip = (span * 0.5 + math.cos(a) * span * 0.55, 0.15 + math.sin(a) * 0.05, math.sin(a) * span * 0.5)
-        chain('finger', [(span * 0.5, 0.15, 0.0, 0.012), (tip[0], tip[1], tip[2], 0.004)], 'primary', p, levels=1)
-        tips.append((tip[0], tip[2]))
-    outline = [(0.06, 0.02), (span * 0.5, 0.0)] + tips + [(0.1, -0.35)]
-    flat('membrane', outline, mat, p, axis='xz', y=0.13)
+        a = 1.75 - i * (1.2 / max(1, finger - 1))          # from sideways-forward to backward
+        L = span * (0.62 - 0.05 * i)
+        d = (math.sin(a), -math.cos(a))
+        mid = (wr[0] + d[0] * L * 0.48, wr[1] + 0.03, wr[2] + d[1] * L * 0.48)
+        tip = (wr[0] + d[0] * L, wr[1] - 0.02 - 0.03 * i, wr[2] + d[1] * L)
+        chain('finger', [wr + (0.016,), mid + (0.011,), tip + (0.004,)], 'primary', p, levels=1)
+        tips.append(tip)
+    body = (0.08, 0.02, -0.4 * span)
+    rnd = random.Random(int(span * 1000) + finger)
+    def scallop(A, B, depth=0.2):
+        m = [(A[j] + B[j]) / 2 for j in range(3)]
+        to = [wr[j] - m[j] for j in range(3)]; n = math.sqrt(sum(v * v for v in to)) or 1
+        dd = math.dist(A, B) * (depth + tatter * rnd.uniform(0.1, 0.5))
+        return tuple(m[j] + to[j] / n * dd for j in range(3))
+    for i in range(finger - 1):
+        A, B = tips[i], tips[i + 1]
+        if tatter:
+            s1 = scallop(A, B, 0.15); s2 = scallop(A, B, 0.45)
+            cut = tuple(A[j] * 0.55 + s1[j] * 0.45 for j in range(3))
+            panel('membrane', [wr, A, cut, (cut[0] * 0.5 + s2[0] * 0.5, cut[1], cut[2] * 0.5 + s2[2] * 0.5), s2, B], mat, p)
+        else:
+            panel('membrane', [wr, A, scallop(A, B), B], mat, p)
+    last = tips[-1]
+    panel('membrane', [sh, el, wr, last, scallop(last, body, 0.25), body], mat, p)
+    panel('membrane', [sh, (span * 0.2, 0.08, 0.1), el], mat, p)  # leading-edge skin
 wings('leather', 'night,stealth', 'bat', lambda p: membrane(p, 0.75, 4))
 wings('drake', 'fire,magic,predator', 'dragon,snake', lambda p: membrane(p, 1.15, 4))
 wings('gossamer', 'magic,sky', 'butterfly,beetle', lambda p: (flat('fore', [(0.03, 0.03), (0.4, 0.2), (0.55, 0.05), (0.3, -0.12)], 'secondary_membrane', p, axis='xz'),
@@ -455,6 +520,29 @@ def fin(pid, build):
     p = part('fin', pid, 'water', '', 'fish'); build(p); return p
 fin('pectoral', lambda p: flat('fin', [(0, 0), (0.22, -0.05), (0.18, -0.15)], 'secondary_membrane', p, axis='xz'))
 
+# more heads for the builder (no species, so they never replace the automatic choice)
+head('equine', '', 'strong,prey', 'quadruped', ((0, 0.08, 0.06), 0.11), [(0, 0.04, 0.2, 0.08), (0, -0.04, 0.38, 0.06), (0, -0.07, 0.48, 0.055)], (0.075, 0.1, 0.12, 0.016), (0, 0.17, 0.03), (0, 0.18, 0.08),
+     extra=lambda p: [prim('nostril', 'sphere', (s * 0.025, -0.05, 0.53), (0.012, 0.01, 0.01), 'dark', p, seg=8) for s in (-1, 1)])
+head('crocodilian', '', 'water,predator,tough', 'quadruped,serpent', ((0, 0.03, 0.08), 0.11), [(0, 0.02, 0.26, 0.07), (0, 0.0, 0.5, 0.05), (0, 0.0, 0.62, 0.045)], (0.07, 0.11, 0.14, 0.017), (0, 0.11, 0.03), (0, 0.12, 0.06),
+     jaw=[(0, -0.04, 0.2, 0.06), (0, -0.04, 0.6, 0.035)],
+     extra=lambda p: [prim('tooth', 'cone', (s * 0.04, -0.03, 0.25 + i * 0.06), (0.008, 0.02, 0.008), 'horn_ivory', p, rot=(math.pi, 0, 0), seg=5) for s in (-1, 1) for i in range(6)])
+head('porcine', '', 'forest,strong', 'quadruped', ((0, 0.06, 0.08), 0.13), [(0, 0.02, 0.22, 0.08), (0, 0.0, 0.32, 0.07)], (0.08, 0.1, 0.17, 0.014), (0, 0.17, 0.04), (0, 0.17, 0.09),
+     extra=lambda p: (prim('snout', 'cyl', (0, 0.0, 0.39), (0.06, 0.02, 0.05), 'secondary', p, rot=(math.pi / 2, 0, 0), seg=12), [prim('tusk', 'cone', (s * 0.06, -0.01, 0.3), (0.012, 0.05, 0.012), 'horn_ivory', p, rot=(-0.3, 0, -s * 0.3), seg=6) for s in (-1, 1)]))
+head('raptor', '', 'sky,predator', 'bird', ((0, 0.06, 0.05), 0.11), None, (0.06, 0.09, 0.1, 0.017), (0, 0.15, 0.02), (0, 0.16, 0.04),
+     extra=lambda p: (chain('beak', [(0, 0.06, 0.13, 0.04), (0, 0.04, 0.22, 0.028), (0, -0.01, 0.27, 0.012), (0, -0.05, 0.26, 0.004)], 'horn', p, levels=1),
+                      [prim('brow', 'sphere', (s * 0.06, 0.12, 0.1), (0.04, 0.015, 0.03), 'primary', p) for s in (-1, 1)]))
+head('duck', '', 'water,playful', 'bird', ((0, 0.06, 0.04), 0.1), None, (0.065, 0.09, 0.09, 0.015), (0, 0.14, 0.02), (0, 0.15, 0.04),
+     extra=lambda p: prim('bill', 'sphere', (0, 0.03, 0.18), (0.05, 0.018, 0.1), 'horn', p))
+head('trunk', '', 'strong,forest', 'quadruped', ((0, 0.08, 0.08), 0.16), [(0, 0.02, 0.22, 0.07), (0, -0.12, 0.3, 0.05), (0, -0.3, 0.33, 0.04), (0, -0.42, 0.38, 0.035)], (0.1, 0.12, 0.16, 0.016), (0, 0.18, 0.02), (0, 0.2, 0.08),
+     extra=lambda p: [chain('tusk', [(s * 0.06, -0.02, 0.2, 0.02), (s * 0.08, -0.12, 0.32, 0.016), (s * 0.06, -0.12, 0.44, 0.005)], 'horn_ivory', p, levels=1) for s in (-1, 1)])
+head('shark', '', 'water,predator', 'fish', ((0, 0.0, 0.08), 0.11), [(0, -0.01, 0.2, 0.08), (0, -0.01, 0.32, 0.04)], (0.08, 0.04, 0.16, 0.014), (0, 0.1, 0.0), (0, 0.1, 0.03),
+     extra=lambda p: [prim('tooth', 'cone', (s * (0.02 + i * 0.012), -0.05, 0.26 - i * 0.025), (0.006, 0.018, 0.006), 'horn_ivory', p, rot=(math.pi, 0, 0), seg=5) for s in (-1, 1) for i in range(4)])
+head('bug_eyed', '', 'sky,tough', 'insect', ((0, 0.03, 0.05), 0.08), None, (0.065, 0.06, 0.08, 0.045), (0, 0.1, 0.05), (0, 0.1, 0.05),
+     extra=lambda p: chain('proboscis', [(0, -0.03, 0.1, 0.012), (0, -0.08, 0.16, 0.008), (0, -0.12, 0.15, 0.005)], 'dark', p, levels=1))
+head('goblin', '', 'magic,playful', 'biped', ((0, 0.13, 0.03), 0.13), [(0, 0.06, 0.13, 0.04), (0, 0.04, 0.18, 0.025)], (0.055, 0.15, 0.12, 0.02), (0, 0.16, 0.0), (0, 0.27, 0.02),
+     jaw=[(0, 0.02, 0.06, 0.08), (0, 0.0, 0.12, 0.05)])
+head('pug', '', 'night,playful', 'quadruped,bird', ((0, 0.06, 0.06), 0.13), [(0, 0.03, 0.16, 0.07)], (0.07, 0.1, 0.15, 0.02), (0, 0.15, 0.03), (0, 0.16, 0.08),
+     extra=nose((0, 0.04, 0.22), 0.03))
 # ================================================================ MORE CHOICES (builder)
 # extra ears, horns, tails, wings, legs
 ears('floppy', 'playful,forest', 'dog', lambda p, s: chain('ear', [(s * 0.07, 0.0, 0, (0.045, 0.015)), (s * 0.12, -0.04, -0.01, (0.05, 0.014)), (s * 0.13, -0.14, 0.0, (0.04, 0.012))], 'primary', p, levels=1))
@@ -473,7 +561,7 @@ tail('scorpion', 'poison,predator', 'spider,beetle', 'quadruped,insect', lambda 
 tail('feather', 'sky,magic', 'phoenix,bird', 'quadruped,bird', lambda p: [flat('plume', [(0, 0), (math.sin(a) * 0.03 - 0.02, -0.02), (math.sin(a) * 0.3, -0.9 + abs(a) * 0.4), (math.sin(a) * 0.03 + 0.02, -0.02)], 'secondary', p, axis='xz', y=0.01 * i) for i, a in enumerate([-0.25, 0, 0.25])])
 tail('double', 'magic,playful', 'fox', 'quadruped', lambda p: [chain('tail', [(0, 0, 0, 0.045), (s * 0.1, 0.06, -0.3, 0.06), (s * 0.18, 0.08, -0.6, 0.05), (s * 0.2, 0.06, -0.8, 0.015)], 'primary', p) for s in (-1, 1)])
 wings('angel', 'sky,magic', 'bird,unicorn', lambda p: feathered(p, 1.35))
-wings('tattered', 'shadow,night', 'bat,dragon', lambda p: membrane(p, 1.05, 5))
+wings('tattered', 'shadow,night', 'bat,dragon', lambda p: membrane(p, 1.05, 5, tatter=1.0))
 wings('dragonfly', 'sky,water', 'beetle', lambda p: [flat('wing', [(0.03, 0.0 + dz), (0.3, 0.06 + dz), (0.75, 0.02 + dz), (0.78, -0.04 + dz), (0.3, -0.07 + dz)], 'secondary_membrane', p, axis='xz', y=0.01 * i) for i, dz in enumerate([0.06, -0.08])])
 wings('butterfly', 'magic,sky', 'butterfly', lambda p: (flat('fore', [(0.03, 0.03), (0.35, 0.3), (0.62, 0.28), (0.6, 0.05), (0.32, -0.1)], 'secondary_membrane', p, axis='xz'),
                                                            flat('hind', [(0.03, -0.03), (0.32, -0.1), (0.46, -0.3), (0.3, -0.45), (0.1, -0.32)], 'secondary_membrane', p, axis='xz')))

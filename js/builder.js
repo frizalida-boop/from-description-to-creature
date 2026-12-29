@@ -20,6 +20,7 @@ G.PART_NAMES = {
   feathered: 'перьевые', gossamer: 'прозрачные', leather: 'кожистые', angel: 'большие перьевые', tattered: 'рваные', dragonfly: 'стрекозиные', butterfly: 'бабочкины',
   floppy: 'висячие', bat: 'огромные', bull: 'бычьи', devil: 'короткие загнутые', nubs: 'рожки', thorns: 'шипы-корона', unihorn: 'один рог',
   club: 'булава', scorpion: 'жало', feather: 'перья', double: 'два хвоста', webbed: 'с перепонками', talon: 'с когтями хищника', shaggy: 'лохматые', spiked: 'с шипами', stilt: 'длинные тонкие', clawfoot: 'когтистые лапы',
+  equine: 'конская', crocodilian: 'крокодилья', porcine: 'кабанья', raptor: 'орлиная', duck: 'утиная', trunk: 'с хоботом', shark: 'акулья', bug_eyed: 'большеглазая', goblin: 'гоблинская', pug: 'курносая',
   lion: 'львиная', crest: 'гребень', ruff: 'воротник из перьев', sabre: 'саблезубые', tusks: 'бивни', mandibles: 'жвалы', spikes: 'шипы', sail: 'парус', plates: 'пластины', quills: 'иглы',
   // ноги, руки
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
@@ -48,6 +49,7 @@ G.Builder = {
     h += '<label>Шкура<select id="b-skin">' + Object.keys(G.SKIN_NAMES).filter(k => A.skins[k]).map(k => '<option value="' + k + '">' + G.SKIN_NAMES[k] + '</option>').join('') + '</select></label>';
     h += '<label>Узор<select id="b-pattern">' + Object.keys(G.PATTERNS).map(k => '<option value="' + k + '">' + G.PATTERNS[k] + '</option>').join('') + '</select></label>';
     h += '<label class="cols">Цвета<span><input id="b-c0" type="color" value="#c0702a" title="Основной"><input id="b-c1" type="color" value="#f2d0a0" title="Второй"><input id="b-c2" type="color" value="#3a2418" title="Узор"></span></label>';
+    h += '<label>Походка<select id="b-move">' + Object.keys(G.MOVE_STYLE_NAMES).map(k => '<option value="' + k + '">' + G.MOVE_STYLE_NAMES[k] + '</option>').join('') + '</select></label>';
     h += '<label>Размер<input id="b-size" type="range" min="0.6" max="2" step="0.05" value="1"></label>';
     h += '</div><h4>Где части тела</h4><div class="build-place"><div class="pl-row note"><span></span><span>назад ↔ вперёд</span><span>вниз ↔ вверх</span><span>размер</span></div>';
     for (const [k, name] of this.PLACE) {
@@ -86,7 +88,7 @@ G.Builder = {
     for (const [slot] of this.SLOTS) parts[slot] = v('b-' + slot) || null;
     const place = {};
     document.querySelectorAll('#build-box .pl-row').forEach(r => { const o = {}; r.querySelectorAll('input').forEach(i => { o[i.dataset.a] = +i.value; }); place[r.dataset.k] = o; });
-    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size') };
+    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size'), move: v('b-move') };
   },
   // Переносит выбор конструктора в паспорт (характер, статы и способности — из описания).
   apply(base) {
@@ -110,6 +112,7 @@ G.Builder = {
     p.size = s.size;
     p.speciesName = 'своё существо';
     p.builder = true;
+    p.moveStyle = s.move;
     if (s.parts.wings && p.abilities.indexOf('flight') < 0 && p.abilities.length < 3) p.abilities.push('flight');
     if (!s.parts.wings && s.body !== 'bird') p.abilities = p.abilities.filter(a => a !== 'flight');
     if (s.body === 'fish' && p.abilities.indexOf('swim') < 0 && p.abilities.length < 3 && G.ABILITY_BY_ID.swim) p.abilities.push('swim');

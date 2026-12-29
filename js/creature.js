@@ -459,7 +459,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   if (this.idleAct) { this.idleAct.t += dt / this.idleAct.dur; if (this.idleAct.t >= 1) this.idleAct = null; }
   G.animateRig(this.rig, {
     phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
-    air: !this.onGround, glide: flying && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
+    style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
+    air: !this.onGround && !this.diving, glide: flying && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
     act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0,
     happy: this.wild && this.wild.isFriend, spd: hs,
   }, dt);

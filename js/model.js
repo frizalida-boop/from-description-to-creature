@@ -373,19 +373,23 @@ G.animateRig = function (rig, s, dt) {
   h.position.z = rig.baseHead.z + headZ;
 
   // Тело
-  const bounce = Math.abs(Math.sin(s.phase)) * 0.05 * mv + (a.playfulness > 0.4 && mv > 0.1 ? Math.abs(Math.sin(s.phase)) * 0.06 * a.playfulness : 0);
-  const crouch = (s.crouch ? 0.12 : 0) + (s.pose === 'shy' ? 0.06 : 0) + (s.sleep ? 0.15 : 0);
+  const SM = G.STYLE_MOD[s.style] || {}, tst = s.tailStyle || 'wag', ph = s.phase * (SM.freq || 1);
+  const HP = G.hopCycle(rig.hst || (rig.hst = {}), SM, Math.min(1, mv * 1.5), s.air, dt);
+  const bounce = SM.hop ? HP.arc * rig.baseBodyY * SM.hopH * 1.2 : Math.abs(Math.sin(ph)) * 0.05 * mv * (SM.bob || 1) + (a.playfulness > 0.4 && mv > 0.1 ? Math.abs(Math.sin(s.phase)) * 0.06 * a.playfulness : 0);
+  const crouch = (s.crouch ? 0.12 : 0) + (s.pose === 'shy' ? 0.06 : 0) + (s.sleep ? 0.15 : 0) + (SM.crouch || 0) * (0.5 + mv) + HP.crouch * 0.6;
   if (rig.body === 'fish') rig.bodyG.position.y = rig.baseBodyY + Math.sin(t * 2) * 0.08;
   else rig.bodyG.position.y = rig.baseBodyY + bounce - crouch * rig.baseBodyY * 0.6;
   rig.bodyG.rotation.x = G.damp(rig.bodyG.rotation.x, (s.attack > 0 ? Math.sin(s.attack * Math.PI) * 0.12 : 0) + (s.glide ? -0.15 : 0), 10, dt);
-  rig.bodyG.rotation.z = Math.sin(s.phase) * 0.03 * mv;
+  rig.bodyG.rotation.z = Math.sin(ph) * 0.03 * mv * (SM.roll || 1);
+  rig.bodyG.rotation.y = Math.sin(ph) * 0.03 * mv * ((SM.und || 1) - 1);
+  if (SM.hop) rig.bodyG.rotation.x += HP.pitch;
 
   // Ноги
   const swing = (rig.body === 'biped' ? 0.6 : 0.7) * mv;
   for (const L of rig.legs) {
     if (L.tentacle) { L.pivot.rotation.x = Math.sin(t * 3 + L.phase) * 0.3; L.pivot.rotation.z = Math.cos(t * 2.5 + L.phase) * 0.25; continue; }
-    if (L.insect) { L.pivot.rotation.y = Math.sin(s.phase * 1.5 + L.phase) * 0.45 * mv; L.pivot.rotation.z = Math.max(0, Math.sin(s.phase * 1.5 + L.phase)) * 0.25 * mv; continue; }
-    L.pivot.rotation.x = s.air && !s.glide ? -0.5 : Math.sin(s.phase + L.phase) * swing;
+    if (L.insect) { L.pivot.rotation.y = Math.sin(ph * 1.5 + L.phase) * 0.45 * mv; L.pivot.rotation.z = Math.max(0, Math.sin(ph * 1.5 + L.phase)) * 0.25 * mv; continue; }
+    L.pivot.rotation.x = s.air && !s.glide ? -0.5 : SM.hop ? -0.6 * G.clamp(HP.arc * 1.6, 0, 1) : Math.sin(ph + L.phase) * swing * (SM.stride || 1);
   }
   for (const A of rig.arms) A.pivot.rotation.x = s.attack > 0 ? -Math.sin(s.attack * Math.PI) * 1.6 : Math.sin(s.phase + A.phase) * swing * 0.8;
 
@@ -398,15 +402,16 @@ G.animateRig = function (rig, s, dt) {
   // Хвост
   for (const tg of rig.tails) {
     const wag = 0.15 + Math.max(0, a.playfulness) * 0.35 + (s.happy ? 0.35 : 0);
-    tg.rotation.y = Math.sin(t * (3 + Math.max(0, a.playfulness) * 7 + mv * 4)) * wag;
-    tg.rotation.x = s.pose === 'shy' ? 0.5 : s.pose === 'proud' ? -0.25 : 0;
+    const base = s.pose === 'shy' ? 0.5 : s.pose === 'proud' ? -0.25 : 0;
+    if (tst === 'swish') { tg.rotation.y = Math.sin(t * 1.4) * 0.45; tg.rotation.x = base - 0.1; }
+    else if (tst === 'drag') { tg.rotation.y = Math.sin(ph - 0.8) * 0.2 * mv + Math.sin(t * 0.8) * 0.06; tg.rotation.x = base + 0.2; }
+    else if (tst === 'curl') { tg.rotation.y = Math.sin(t * 1.1) * 0.15; tg.rotation.x = base - 0.55; }
+    else if (tst === 'raised') { tg.rotation.y = Math.sin(t * 2.3) * 0.05; tg.rotation.x = base - 0.9; }
+    else if (tst === 'flick' || tst === 'stub') { const f = (t * 0.6 + tg.id * 0.37) % 1; tg.rotation.y = Math.sin(t * 2) * wag * 0.2; tg.rotation.x = base - (tst === 'flick' && f < 0.08 ? Math.sin(f / 0.08 * Math.PI) * 0.6 : 0); }
+    else { tg.rotation.y = Math.sin(t * (3 + Math.max(0, a.playfulness) * 7 + mv * 4)) * wag * (tst === 'level' ? 0.5 : 1); tg.rotation.x = base - (tst === 'level' ? 0.12 : 0); }
   }
   // Крылья
-  for (const w of rig.wings) {
-    const sd = w.userData.side;
-    if (s.air || s.glide) w.rotation.z = sd * Math.sin(t * (s.glide ? 7 : 14)) * 0.8;
-    else w.rotation.z = G.damp(w.rotation.z, sd * (rig.body === 'insect' ? 0.25 + Math.sin(t * 9) * 0.15 : 0.9), 6, dt);
-  }
+  for (const w of rig.wings) G.animBoltWing(w, s, t, dt, rig.body);
   for (const f of rig.fins) f.rotation.z = f.userData.side * Math.sin(t * 6) * 0.4;
   if (rig.body === 'fish') for (const tg of rig.tails) tg.rotation.y = Math.sin(t * (4 + mv * 8)) * 0.45;
   // Змея: волна по сегментам
