@@ -278,8 +278,8 @@ def build(c):
 def quadruped(cid, species, tags, H=0.7, L=1.2, g=0.17, chest=1.15, nl=0.42, hs=0.12, sl=0.2, sr=0.05,
               lt=0.05, tl=0.8, tr=0.06, tup=0.05, ears='pointed', ear_h=0.14, hooves=False, neck_up=1.0, belly_drop=0.0,
               tail_tip=False, mane=False, spikes=False, shell=False, bushy=1.0, musc=1.0, sprawl=0.0, hump=0.0,
-              back_spikes=False, claws=True):
-    c = C(cid, species, 'quadruped', tags, 9500)
+              back_spikes=False, claws=True, wings=0.0, horns=False, belly_plates=False, neck_r=0.84):
+    c = C(cid, species, 'quadruped', tags, 12000 if wings else 9500)
     c.paw_h = lt * (1.25 if not hooves else 1.5)
     zf, zb = L * 0.3, -L * 0.38
     zm = (zf + zb) / 2
@@ -305,7 +305,7 @@ def quadruped(cid, species, tags, H=0.7, L=1.2, g=0.17, chest=1.15, nl=0.42, hs=
     if hump: c.ell((0, H + g * 0.6, zf - g * 0.15), g * 0.55, g * 0.42 * hump, g * 0.85, 3)
     # ---- neck
     N0, N1 = V(0, H + g * 0.1, zf + g * 0.25), V(0, hy - hs * 0.25, hz - hs * 0.62)
-    c.limb(N0, N1, g * 0.84, hs * 0.74, 2.8)
+    c.limb(N0, N1, g * neck_r, hs * 0.74, 2.8)
     c.limb(V(0, H + g * 0.45, zf - g * 0.25), V(0, hy + hs * 0.12, hz - hs * 0.8), g * 0.42, hs * 0.42, 3.5)   # crest
     # ---- head
     c.ell((0, hy + hs * 0.08, hz - hs * 0.15), hs * 0.92, hs * 0.84, hs * 1.0, 3)                 # cranium
@@ -402,14 +402,49 @@ def quadruped(cid, species, tags, H=0.7, L=1.2, g=0.17, chest=1.15, nl=0.42, hs=
         c.ell((0, H - g * 0.42, zm), g * 1.15, g * 0.3, L * 0.46, 5)
         c.paint_fn = lambda bn, cg, ng: SEC if bn.startswith('spine') and cg.y > H - g * 0.15 else (DARK if bn.startswith('spine') and cg.y > H - g * 0.3 else None)
     if back_spikes:
-        for i in range(9):
-            k = i / 8; z = zf - (zf - zb) * k; y = H + g * 0.75 - 0.02 * k
-            c.extra(bm_cone((0, y - g * 0.15, z), (0, y + g * (0.45 - 0.2 * k), z - g * 0.3), g * 0.14, 8), HORN, 'spine_1' if z > zm else 'spine_0')
+        for i in range(16):
+            k = i / 15; z = zf - (zf - zb) * k; y = H + g * 0.72 - 0.02 * k
+            c.extra(bm_cone((0, y - g * 0.25, z), (0, y + g * (0.95 - 0.35 * k), z - g * 0.45), g * 0.15, 8), HORN, 'spine_1' if z > zm else 'spine_0')
         if tl > 0:
-            for i in range(6):
-                k = (i + 0.5) / 6; p = c.J['t0'].lerp(c.J['t4'], k); rr = tr * (1 - 0.72 * k)
-                c.extra(bm_cone(p + V(0, rr * 0.5, 0), p + V(0, rr * 0.5 + g * 0.3 * (1 - k * 0.6), -g * 0.2), g * 0.1 * (1 - k * 0.5), 8), HORN, 'tail_%d' % min(3, int(k * 4)))
-    c.sock('horns', 'head', (0, hy + hs * 0.8, hz + hs * 0.05))
+            for i in range(14):
+                k = (i + 0.5) / 14; p = c.J['t0'].lerp(c.J['t4'], k); rr = tr * (1 - 0.72 * k)
+                c.extra(bm_cone(p + V(0, rr * 0.4, 0), p + V(0, rr * 0.6 + g * 0.6 * (1 - k * 0.6), -g * 0.3), g * 0.12 * (1 - k * 0.5), 8), HORN, 'tail_%d' % min(3, int(k * 4)))
+    if belly_plates:   # ridged plates under the neck and chest
+        for i in range(10):
+            k = i / 9; p = N0.lerp(N1, k) + V(0, -(g * 0.78 * (1 - k) + hs * 0.6 * k), 0.0)
+            c.ell(p, (g * 0.55 * (1 - k) + hs * 0.45 * k), 0.012, nl * 0.07, 8, f=N1 - N0)
+    if back_spikes and nl > 0.3:   # smaller spikes up the neck to the head
+        for i in range(7):
+            k = (i + 0.5) / 7; p = N0.lerp(N1, k) + V(0, g * 0.8 * (1 - k) + hs * 0.6 * k, 0); d = N1 - N0
+            c.extra(bm_cone(p - V(0, g * 0.15, 0), p + V(0, g * 0.6 * (1 - k * 0.5), -g * 0.3), g * 0.11, 8), HORN, 'neck')
+    if horns:          # swept-back curved horns and a crown of small spikes
+        for sx in (-1, 1):
+            b0 = V(sx * hs * 0.45, hy + hs * 0.6, hz - hs * 0.25)
+            c.extra(bm_cone(b0, b0 + V(sx * hs * 0.35, hs * 0.7, -hs * 2.1), hs * 0.17, 10, bend=(sx * hs * 0.1, hs * 0.75, 0)), HORN, 'head')
+            for j, (ax, ay) in enumerate(((0.75, 0.25), (0.85, -0.05), (0.8, -0.35), (0.6, -0.6))):
+                p = V(sx * hs * ax, hy + hs * ay, hz - hs * 0.55)
+                c.extra(bm_cone(p, p + V(sx * hs * 0.35, hs * 0.1, -hs * (0.9 - j * 0.12)), hs * 0.07, 8, bend=(0, hs * 0.15, 0)), HORN, 'head')
+            c.ell((sx * hs * 0.62, hy + hs * 0.25, hz + hs * 0.1), hs * 0.18, hs * 0.14, hs * 0.55, 5)   # brow ridge
+    if wings:          # bat wings: arm (shoulder - elbow - wrist), three long fingers, membrane to the flank
+        sp = wings
+        for side, sx in (('l', -1), ('r', 1)):
+            wy = H + g * 0.6
+            w0 = c.j('w0' + side, (sx * g * 0.45, wy, zf - g * 0.15))
+            w1 = c.j('w1' + side, (sx * sp * 0.24, wy + sp * 0.3, zf - g * 0.45))
+            w2 = c.j('w2' + side, (sx * sp * 0.42, wy + sp * 0.58, zf - sp * 0.02))
+            w3 = c.j('w3' + side, (sx * sp * 0.82, wy + sp * 0.66, zf - sp * 0.42))
+            n = 'wing_' + side
+            c.b(n + '_0', 'w0' + side, 'w1' + side, 'spine_1'); c.b(n + '_1', 'w1' + side, 'w2' + side, n + '_0'); c.b(n + '_2', 'w2' + side, 'w3' + side, n + '_1')
+            c.limb(w0, w1, g * 0.3, g * 0.12, 4); c.ball(w1, g * 0.13, 5); c.limb(w1, w2, g * 0.11, g * 0.07, 5)
+            f2 = w2 + V(sx * sp * 0.34, -sp * 0.3, -sp * 0.78); f3 = w2 + V(sx * sp * 0.14, -sp * 0.52, -sp * 0.82)
+            for fp in (w3, f2, f3): c.extra(bm_cone(w2, fp, g * 0.045, 8, r2=g * 0.012), PRI, n + '_2')
+            c.extra(bm_cone(w2, w2 + V(sx * sp * 0.02, sp * 0.1, sp * 0.06), g * 0.05, 8, bend=(0, 0, sp * 0.03)), HORN, n + '_2')   # thumb claw
+            c.extra(bm_cone(w3, w3 + V(sx * sp * 0.04, 0, -sp * 0.05), g * 0.02, 6), HORN, n + '_2')
+            tr_ = V(sx * g * 0.5, H + g * 0.35, zb + g * 0.1)
+            pts = [w0 + V(0, -0.01, 0), w1, w2, w3, w3.lerp(f2, 0.5) + V(0, 0, sp * 0.08), f2, f2.lerp(f3, 0.5) + V(sx * sp * 0.03, 0, sp * 0.08), f3, f3.lerp(tr_, 0.5) + V(0, 0, sp * 0.1), tr_]
+            for a_, b_, c_ in ((0, 1, 9), (1, 2, 9), (2, 7, 8), (2, 8, 9), (2, 3, 4), (2, 4, 5), (2, 5, 6), (2, 6, 7)):
+                c.extra(bm_flat([pts[a_], pts[b_], pts[c_]], 0.008), MEMB, [n + '_0', n + '_1', n + '_2', 'spine_1'])
+    if not horns: c.sock('horns', 'head', (0, hy + hs * 0.8, hz + hs * 0.05))
     c.sock('wings', 'spine_1', (0, H + g * 0.9, zf * 0.6))
     c.sock('halo', 'spine_1', (0, H, zm))
     return build(c)
@@ -808,7 +843,7 @@ LIB = [
  (quadruped, 'rabbit', 'rabbit', 'prey,agile', dict(H=0.32, L=0.55, g=0.13, chest=1.0, nl=0.12, hs=0.1, sl=0.04, sr=0.05, lt=0.04, tl=0.08, tr=0.06, ears='long', ear_h=0.28, claws=False)),
  (quadruped, 'mouse', 'mouse', 'prey,stealth', dict(H=0.14, L=0.32, g=0.08, chest=1.0, nl=0.04, hs=0.06, sl=0.075, sr=0.025, lt=0.02, tl=0.4, tr=0.012, tup=0.0, ears='round', claws=False)),
  (hedgehog, 'hedgehog', 'hedgehog', 'prey,tough', dict()),
- (quadruped, 'dragon', 'dragon', 'fire,magic,predator', dict(H=0.62, L=1.7, g=0.22, chest=1.2, nl=0.6, hs=0.13, sl=0.25, sr=0.07, lt=0.07, tl=1.3, tr=0.15, tup=-0.08, ears='small', ear_h=0.12, musc=1.3, back_spikes=True, sprawl=0.03)),
+ (quadruped, 'dragon', 'dragon', 'fire,magic,predator', dict(H=0.72, L=1.4, g=0.17, chest=0.85, nl=0.7, neck_up=1.05, hs=0.14, sl=0.27, sr=0.065, lt=0.065, tl=1.35, tr=0.13, tup=-0.03, ears='none', musc=1.2, back_spikes=True, sprawl=0.04, wings=1.35, horns=True, belly_plates=True, neck_r=0.6)),
  (quadruped, 'lizard', 'lizard', 'stealth,fire', dict(H=0.28, L=0.9, g=0.12, chest=1.05, nl=0.18, hs=0.09, sl=0.12, sr=0.045, lt=0.035, tl=0.9, tr=0.09, tup=-0.04, ears='none', sprawl=0.08)),
  (turtle, 'turtle', 'turtle', 'tough,water', dict()),
  (frog, 'frog', 'frog', 'water,agile', dict()),
