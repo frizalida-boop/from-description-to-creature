@@ -51,12 +51,22 @@ G.Assets = {
     if (onStatus) onStatus('Загружаю детали существ…');
     const parts = await get('assets/creature_parts.glb');
     if (parts) this.indexParts(parts.scene);
+    await this.loadSurfaceMaps();
     if (onStatus) onStatus('Загружаю модели существ…');
     const npcs = await get('assets/npcs.glb');
     if (npcs) this.indexNpcs(npcs.scene);
     if (onStatus) onStatus('Загружаю карту…');
     const map = await get('assets/map.glb');
     if (map) { this.map = map.scene; this.mapReady = true; }
+  },
+
+  // Настоящие карты поверхности (CC0, assets/textures/SOURCES.txt): чешуя, кожа перепонки, рог.
+  async loadSurfaceMaps() {
+    const tl = new THREE.TextureLoader(), get = (n, srgb, rep) => new Promise(res => tl.load('assets/textures/' + n, tx => { tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.repeat.set(rep, rep); if (srgb) tx.encoding = THREE.sRGBEncoding; tx.anisotropy = 4; res(tx); }, undefined, () => res(null)));
+    const [sn, sr, sa, mn, mr, hn] = await Promise.all([get('scales_normal.jpg', false, 3), get('scales_rough.jpg', false, 3), get('scales_ao.jpg', true, 3), get('membrane_normal.jpg', false, 2), get('membrane_rough.jpg', false, 2), get('horn_normal.jpg', false, 2)]);
+    const sc = this.skins.scales;
+    if (sc && sn) { sc.normalMap = sn; sc.normalScale = new THREE.Vector2(1.2, 1.2); if (sr) { sc.roughnessMap = sr; sc.roughness = 0.9; } if (sa) sc.map = sa; sc.needsUpdate = true; }
+    this.surf = { membraneN: mn, membraneR: mr, hornN: hn };
   },
 
   indexParts(root) {
@@ -219,7 +229,7 @@ G.makeTinter = function (p) {
     const role = n.indexOf('secondary') >= 0 || n.indexOf('accent') >= 0 ? 'secondary' : n.indexOf('eye') >= 0 ? 'eye' : n.indexOf('horn') >= 0 || n.indexOf('dark') >= 0 ? 'keep' : 'primary';
     const sk = A.skins[p.skin] || A.skins.fur;
     if ((role === 'primary' || (role === 'secondary' && n.indexOf('membrane') < 0)) && sk) {
-      m.map = sk.map; m.normalMap = sk.normalMap; if (sk.normalScale) m.normalScale = sk.normalScale.clone();
+      m.map = sk.map; m.normalMap = sk.normalMap; if (sk.normalScale) m.normalScale = sk.normalScale.clone(); if (sk.roughnessMap) m.roughnessMap = sk.roughnessMap;
       if (role === 'primary') { m.roughness = sk.roughness; m.metalness = sk.metalness; }
     }
     if (role === 'primary' && m.color) { m.side = THREE.FrontSide; m.color.multiply(new THREE.Color(p.colors.primary).convertSRGBToLinear()); G.applyPattern(m, p); }
@@ -232,6 +242,7 @@ G.makeTinter = function (p) {
         // тонкая перепонка просвечивает и рвётся при травме крыла
         m.transparent = true; m.opacity = n.indexOf('ghost') >= 0 ? 0.45 : n.indexOf('crystal') >= 0 ? 0.65 : 0.8; m.depthWrite = false;
         if (m.emissive) m.emissive = sc.clone().multiplyScalar(n.indexOf('ghost') >= 0 || n.indexOf('crystal') >= 0 ? 0.6 : 0.2);
+        const sf = A.surf || {}; if (sf.membraneN) { m.normalMap = sf.membraneN; m.normalScale = new THREE.Vector2(0.8, 0.8); } if (sf.membraneR) { m.roughnessMap = sf.membraneR; m.roughness = 0.85; }
         G.patchWingTear(m);
       }
       m.color.multiply(sc.convertSRGBToLinear());
@@ -243,6 +254,7 @@ G.makeTinter = function (p) {
       else if (p.element === 'fire' && role !== 'eye') { m.emissive = new THREE.Color(0xff5a10); m.emissiveIntensity = role === 'secondary' ? 0.7 : 0.05; }
       else if (p.element === 'shadow') { m.emissive = new THREE.Color(0x2a1050); m.emissiveIntensity = 0.5; }
     }
+    if (role === 'keep' && n.indexOf('horn') >= 0 && A.surf && A.surf.hornN) { m.normalMap = A.surf.hornN; m.normalScale = new THREE.Vector2(0.5, 0.5); }
     if (p.skin === 'crystal' || p.skin === 'slime') { m.transparent = true; m.opacity = 0.85; }
     m.userData.baseEmissive = m.emissive ? m.emissive.clone() : new THREE.Color(0);
     m.userData.baseEmissiveIntensity = m.emissiveIntensity || 0;
