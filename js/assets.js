@@ -679,7 +679,11 @@ G.skinBoltWing = function (piv, id) {
         // перепонка у бока держится за тело
         if (!bird) { const kb = (1 - sm(0.04, 0.3 * s, x)) * sm(0.05 * s, 0.3 * s, -z); W[0] = kb; wS *= 1 - kb; wE *= 1 - kb; wH *= 1 - kb; }
         W[1] = wS; W[2] = wE;
-        if (bird) { const ft = sm(wr[0] + (s - wr[0]) * 0.5, s * 0.97, x); W[3] = wH * (1 - ft); W[4] = wH * ft; const fb = sm(0.02 * s, 0.1 * s, el[2] - z); W[5] = wE * fb; W[2] = wE * (1 - fb); }
+        if (bird) { const ft = sm(wr[0] + (s - wr[0]) * 0.5, s * 0.97, x); W[3] = wH * (1 - ft); W[4] = wH * ft; const fb = sm(0.02 * s, 0.1 * s, el[2] - z); W[5] = wE * fb; W[2] = wE * (1 - fb);
+          // концы маховых предплечья тянутся за кистью: при складывании они ложатся вдоль спины, а не торчат вбок
+          const ks = sm(0.06 * s, 0.4 * s, el[2] - z) * 0.75 * (1 - kW); W[3] += (W[2] + W[5]) * ks; W[2] *= 1 - ks; W[5] *= 1 - ks;
+          // внутренние маховые у плеча — за кость B, которая в сложенном крыле разворачивает их вдоль спины
+          const kb = sm(0.04 * s, 0.25 * s, el[2] - z) * 0.85; W[5] += W[1] * kb; W[1] *= 1 - kb; }
         else {
           // каждый палец — своя кость; перепонка между пальцами делится между соседями по углу
           const dx = x - wr[0], dz = z - wr[2], a = Math.atan2(dx, -dz), near = sm(0.02, 0.1 * s, Math.hypot(dx, dz));
@@ -726,7 +730,7 @@ G.skinBoltWing = function (piv, id) {
 // Поза крыла (правое крыло): [x, y, z] для плеча, локтя, кисти и двух веток пальцев.
 // y > 0 — назад (складывание), z > 0 — вверх, x — поворот кромки (угол атаки).
 G.WING_FOLD = {
-  bird: { S: [0.08, 1.4, -0.25], E: [0, -2.55, 0], W: [0, 2.6, 0], A: [0, 0, 0], B: [0, 0, 0] },
+  bird: { S: [0.08, 1.4, -0.25], E: [0, -2.55, 0], W: [0, 2.6, 0], A: [0, 0, 0], B: [0, -1.25, 0.06] }, // B: маховые предплечья ложатся вдоль спины
   membrane: { S: [-0.6, 1.5, -0.2], E: [0, -2.4, 0], W: [0, 2.7, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
   membraneNpc: { S: [0.3, 1.3, -0.15], E: [0, -2.4, 0], W: [0, 2.3, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
 };
@@ -736,7 +740,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
   const T = { S: [0, 0, 0], E: [0, 0, 0], W: [0, 0, 0], A: [0, 0, 0], B: [0, 0, 0] };
   const set = (k, x, y, z) => { T[k][0] = x; T[k][1] = y; T[k][2] = z; };
   const lerpF = (k, kk, x, y, z) => set(kk, F[kk][0] * (1 - k) + x * k, F[kk][1] * (1 - k) + y * k, F[kk][2] * (1 - k) + z * k);
-  let rate = 7;
+  let rate = 7, restFold = false;
   st.kind = bird ? 'bird' : 'membrane';
   const freq = (bird ? 3.4 : 2.4) / Math.sqrt(Math.max(0.5, sizeK || 1));
   const diving = flying && (s.vy || 0) < -6;
@@ -813,6 +817,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
       lerpF(k, 'S', 0.1, -0.1, 0.55 + shake + breathe); lerpF(k, 'E', 0, -0.2, 0); lerpF(k, 'W', 0, 0.3, 0); lerpF(k, 'A', 0, 0, 0); lerpF(k, 'B', 0, 0, 0);
       rate = shakeOn ? 25 : 8;
     } else {
+      restFold = true;
       set('S', F.S[0], F.S[1] - stretch * 1.1, F.S[2] + breathe + stretch * 0.9);
       set('E', F.E[0], F.E[1] + stretch * 2.2, F.E[2]); set('W', F.W[0], F.W[1] - stretch * 2.3, F.W[2]);
       set('A', F.A[0], F.A[1] * (1 - stretch), 0); set('B', F.B[0], F.B[1] * (1 - stretch), 0);
@@ -828,9 +833,26 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     st.bob = 0;
   }
   if (bird) { const folded = !s.fly && !s.air && T.E[1] < -1.5; if (!folded) T.B = T.E.slice(); }
-  if (!st.cur) st.cur = JSON.parse(JSON.stringify(F));
+  // Складывание одним параметром fk (0 — раскрыто, 1 — сложено) по порядку, как у живых: сначала сходятся пальцы,
+  // потом кисть ложится вдоль предплечья, предплечье к плечу, и последним плечо уводит крыло назад вдоль боков.
+  // Каждая кость поворачивается по кратчайшей дуге (кватернионы), поэтому крыло не перекручивается.
+  if (!st.cur) { st.cur = JSON.parse(JSON.stringify(F)); st.open = JSON.parse(JSON.stringify(T)); st.fk = restFold ? 1 : 0; }
   const k = 1 - Math.exp(-rate * dt);
-  for (const key in T) for (let i = 0; i < 3; i++) st.cur[key][i] += (T[key][i] - st.cur[key][i]) * k;
+  if (!restFold) for (const key in T) for (let i = 0; i < 3; i++) st.open[key][i] += (T[key][i] - st.open[key][i]) * k;
+  st.fk += ((restFold ? 1 : 0) - st.fk) * (1 - Math.exp(-(restFold ? 2.6 : 7) * dt));
+  const fk = st.fk < 0.002 ? 0 : st.fk > 0.998 ? 1 : st.fk;
+  const stage = (a, b) => { const x = G.clamp((fk - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+  const win = { A: [0, 0.5], B: bird ? [0.4, 1] : [0, 0.5], W: [0.2, 0.8], E: [0.3, 0.9], S: [0.4, 1] };
+  const qa = G._wq || (G._wq = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Euler()]);
+  for (const key in T) {
+    const ks = stage(win[key][0], win[key][1]), o = st.open[key], c = st.cur[key];
+    const fo = restFold ? T[key] : F[key];                              // сложенная поза с дыханием и потягиванием
+    if (ks <= 0) { c[0] = o[0]; c[1] = o[1]; c[2] = o[2]; continue; }
+    if (ks >= 1) { c[0] = fo[0]; c[1] = fo[1]; c[2] = fo[2]; continue; }
+    qa[0].setFromEuler(qa[2].set(o[0], o[1], o[2], 'YZX')); qa[1].setFromEuler(qa[2].set(fo[0], fo[1], fo[2], 'YZX'));
+    qa[0].slerp(qa[1], ks); qa[2].setFromQuaternion(qa[0], 'YZX'); c[0] = qa[2].x; c[1] = qa[2].y; c[2] = qa[2].z;
+  }
+  st.cur.Fk = stage(0, 0.5);
   return st.cur;
 };
 G.applyWingBones = function (wb, P) {
@@ -838,7 +860,7 @@ G.applyWingBones = function (wb, P) {
   r(wb.S, P.S); r(wb.E, P.E); r(wb.W, P.W);
   if (!wb.fingers || !wb.FA.length) { r(wb.A, P.A); r(wb.B, P.B); return; }
   // пальцы перепонки сходятся в пучок, как у летучей мыши: насколько сложена кисть, настолько сведены пальцы
-  const k = G.clamp(P.W[1] / 2.2, 0, 1), n = wb.FA.length, c0 = wb.FA[0] - 0.1;
+  const k = Math.max(G.clamp(P.W[1] / 2.2, 0, 1), P.Fk || 0), n = wb.FA.length, c0 = wb.FA[0] - 0.1;
   wb.fingers.forEach((b, i) => {
     const u = n > 1 ? i / (n - 1) : 0, extra = P.A[1] * (1 - u) + P.B[1] * u;
     b.rotation.set(P.A[0] * (1 - u) + P.B[0] * u - 0.12 * k * u, k * (wb.FA[i] - (c0 - 0.05 * i)) + extra * (1 - k), (P.A[2] * (1 - u) + P.B[2] * u) - 0.05 * k * i, 'YZX');
