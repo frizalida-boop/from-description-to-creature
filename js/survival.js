@@ -169,8 +169,8 @@ G.Survival = {
 
     // голод и жажда (~5 минут от сытого до пустого)
     const k = (c.sprinting ? 1.6 : 1) * (c.isPlayer ? 1 : 0.8);
-    c.hunger = Math.max(0, c.hunger - dt * 100 / 300 * k);
-    if (!fishy && !(water && c.p.body === 'fish')) c.thirst = Math.max(0, c.thirst - dt * 100 / 260 * k);
+    c.hunger = Math.max(0, c.hunger - dt * 100 / 300 * k * (G.Meta ? G.Meta.needMul(c, 'hunger') : 1));
+    if (!fishy && !(water && c.p.body === 'fish')) c.thirst = Math.max(0, c.thirst - dt * 100 / 260 * k * (G.Meta ? G.Meta.needMul(c, 'thirst') : 1));
     if (c.hunger < 20 || c.thirst < 20) mul *= 0.82;
     if ((c.hunger <= 0 || c.thirst <= 0) && !(c.wild && c.wild.isBaby)) {
       c.hp -= c.maxHp() * 0.012 * dt * ((c.hunger <= 0) + (c.thirst <= 0));
@@ -257,6 +257,7 @@ G.Survival = {
       G.Audio.play('eat');
       game.fx.text(c.pos.clone().add(new THREE.Vector3(0, c.rig.height + 0.5, 0)), txt + (hu ? ' +' + Math.round(hu) : '') + (th ? ' 💧+' + Math.round(th) : ''), '#ffd27a');
       c.playAct('lunge', 0.35);
+      if (G.Meta) G.Meta.event(game, f.kind === 'water' ? 'drink' : 'eat');
     } else if (!c.idleAct) c.playAct('dig', 0.8);
     return txt;
   },
@@ -323,7 +324,7 @@ G.Survival = {
         const prey = game.wilds.find(o => o !== c && !o.dead && !o.wild.isFriend && o.p.size < c.p.size * 0.9 && o.p.species !== c.p.species && o.pos.distanceTo(c.pos) < 22);
         if (prey) { w.state = 'hunt'; w.target = prey; prey.wild.state = 'flee'; prey.wild.fleeFrom = c; this.alarm(prey, c); return true; }
         const pl = game.player;
-        if (!w.isFriend && !pl.dead && pl.p.size < c.p.size * 0.9 && pl.pos.distanceTo(c.pos) < 14 && pl.buff.stealth <= 0 && w.friend < 40) {
+        if (!w.isFriend && !pl.dead && !(G.Meta && G.Meta.peaceful()) && pl.p.size < c.p.size * 0.9 && pl.pos.distanceTo(c.pos) < 14 && pl.buff.stealth <= 0 && w.friend < 40) {
           w.hostile = true; w.state = 'attack'; w.target = pl; w.lostT = 0;
           game.ui.toastNear(c, c.p.name + ' голоден и охотится на тебя!', 'bad');
           return true;

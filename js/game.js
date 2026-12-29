@@ -4,7 +4,7 @@
 G.SAVE_KEY = 'wtc_save_v1';
 G.SETTINGS_KEY = 'wtc_settings_v1';
 G.UNLOCK_LEVELS = [3, 5, 8, 11, 14, 17, 20];
-G.WILD_COUNT = 26;
+G.WILD_COUNT = 34;
 G.xpNeed = (lvl) => 60 + lvl * 40;
 
 G.loadSettings = function () {
@@ -29,6 +29,7 @@ G.makeWildDescription = function (r, forcedTrait, zone) {
   };
   const trait = forcedTrait || r.pick(P.trait);
   let look = r.pick(P.look);
+  if (Z && Z.looks && r.chance(0.6)) look = r.pick(Z.looks);
   let ab = r.pick(P.ability);
   if (masc) ab = ab.replace('невидимой', 'невидимым').replace('покрыта', 'покрыт');
   const parts = [g(trait), g(look), species];
@@ -103,6 +104,8 @@ GP.teardown = function () {
   if (this.player) this.player.dispose();
   if (this.carcasses) this.carcasses.forEach(k => G.Carcass.dispose(this, k));
   if (this.scene) G.Life.clear(this);
+  if (this.scene && G.Meta) G.Meta.clear(this);
+  this.meta = null;
   this.wilds = []; this.projectiles = []; this.decoys = []; this.smokes = []; this.respawnQueue = []; this.carcasses = [];
   this.scene = null; this.player = null;
 };
@@ -113,13 +116,14 @@ GP.startNew = async function (passport) {
   try { await G.Drawn.prepare(passport); } catch (e) { console.warn(e); }
   this.buildScene();
   this.discovered = []; this.food = 2; this.time = 0;
+  if (G.Meta) G.Meta.reset(this, this.ui.difficulty || 'normal');
   this.player = new G.Creature(this, passport, { player: true, x: 0, z: 0, yaw: Math.PI, growth: 0, sex: passport.sex });
   this.player.points = 0;
   this.camYaw = Math.PI;
   await this.spawnInitialWilds(null);
   G.Life.spawnWildEggs(this);
   this.enterPlay();
-  this.ui.toast('Добро пожаловать в Тёмный лес! Вокруг пять земель: лес, озеро, горы, грибная долина и руины. С дикими существами можно подраться, подружиться или убежать.', 'good', 6);
+  this.ui.toast('Добро пожаловать в Тёмный лес! Вокруг много земель: лес, озеро, горы, грибная долина, руины, пустыня, болото, вулкан и тундра. Времена года сменяются каждые два дня. Журнал —  С дикими существами можно подраться, подружиться или убежать.', 'good', 6);
   this.ui.toast('Собирай ягоды с кустов, чтобы угощать (F).', 'info', 6);
   const D = G.DIETS[passport.diet];
   this.ui.toast('Следи за голодом и жаждой. ' + D.icon + ' ' + passport.name + ' — ' + D.name.toLowerCase() + ': ' + D.desc + '. Пить можно из озёр, рек и луж. Shift — бег.', 'info', 8);
@@ -207,6 +211,7 @@ GP.spawnWild = async function (text, seed, opts) {
   const p = res.passport;
   // у диких своя раскраска: цвета, узор и шкура
   if (opts.passport) { /* детёныш игрока: окраска своя */ }
+  else if (opts.boss) { if (G.Meta) G.Meta.prepBoss(p, opts.boss); G.randomLook(p, G.rng(G.hash(text + '#look#' + seed)), 0.2); }
   else if (opts.look) { Object.assign(p, { colors: opts.look.colors || p.colors, pattern: opts.look.pattern, skin: opts.look.skin || p.skin }); }
   else G.randomLook(p, G.rng(G.hash(text + '#look#' + seed)), 0.45);
   let x = opts.x, z = opts.z;
@@ -237,6 +242,9 @@ GP.spawnWild = async function (text, seed, opts) {
   if (G.isSwimmer(w) && G.inWater(x, z)) w.pos.y = (G.heightAt(x, z) + G.swimTop(w)) / 2;
   if (opts.baby) w.wild.isBaby = true;
   if (opts.water) w.wild.water = true;
+  if (opts.role) w.wild.role = opts.role;
+  if (opts.mate) w.wild.mate = true;
+  if (opts.boss) w.boss = opts.boss;
   this.wilds.push(w);
   return w;
 };
@@ -256,7 +264,8 @@ GP.save = function () {
     v: 1, savedAt: Date.now(), passport: pl.p, level: pl.level, xp: pl.xp, points: pl.points || 0, alloc: pl.alloc,
     abilities: pl.abilities, equipped: pl.equipped, food: this.food, needs: { hunger: Math.round(pl.hunger), thirst: Math.round(pl.thirst) }, growth: pl.growth, sex: pl.sex, life: G.Life.save(this), pos: { x: pl.pos.x, z: pl.pos.z }, yaw: pl.yaw,
     discovered: this.discovered, unlocked: pl.unlocked || [], dayTime: this.world.dayTime,
-    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, water: !!w.wild.water, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin }, growth: w.growth, sex: w.sex, baby: !!w.wild.isBaby, passport: w.p.child ? w.p : undefined })),
+    meta: G.Meta ? G.Meta.save(this) : undefined,
+    wilds: this.wilds.filter(w => !w.dead && !w.boss).map(w => ({ role: w.wild.role || undefined, mate: w.wild.mate || undefined, text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, water: !!w.wild.water, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin }, growth: w.growth, sex: w.sex, baby: !!w.wild.isBaby, passport: w.p.child ? w.p : undefined })),
   };
   try { localStorage.setItem(G.SAVE_KEY, JSON.stringify(data)); this.lastSave = this.time; return true; } catch (e) { return false; }
 };
@@ -272,6 +281,7 @@ GP.loadGame = async function () {
   if (d.dayTime != null) this.world.dayTime = d.dayTime;
   this.player = new G.Creature(this, d.passport, { player: true, x: d.pos.x, z: d.pos.z, yaw: d.yaw, level: d.level, alloc: d.alloc, abilities: d.abilities, equipped: d.equipped, needs: d.needs, growth: d.growth == null ? 1 : d.growth, sex: d.sex || d.passport.sex || 'm' });
   this.player.xp = d.xp; this.player.points = d.points; this.player.unlocked = d.unlocked || [];
+  if (G.Meta) G.Meta.load(this, d.meta);
   this.player.hp = this.player.maxHp();
   this.camYaw = d.yaw || 0;
   await this.spawnInitialWilds(d.wilds);
@@ -292,6 +302,7 @@ GP.gainXP = function (n, reason) {
     pl.xp -= G.xpNeed(pl.level);
     pl.level++;
     pl.points = (pl.points || 0) + 3;
+    if (G.Meta) G.Meta.onLevel(this);
     pl.hp = pl.maxHp(); pl.en = pl.maxEn();
     G.Audio.play('levelup');
     this.fx.ring(pl.pos, 0xffe27a, 6); this.fx.burst(pl.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xffe27a, 30, 6);
@@ -368,6 +379,7 @@ GP.becomeFriend = function (w) {
   G.Audio.play('friend');
   this.fx.hearts(w); this.fx.ring(w.pos, 0xff8fd0, 4);
   this.gainXP(40, 'Новый друг — ' + w.p.name);
+  if (G.Meta) G.Meta.event(this, 'friend', { c: w });
   this.ui.toast(w.p.name + ' теперь твой друг! Он ходит рядом и иногда помогает в бою.', 'good', 4);
 };
 
@@ -405,6 +417,8 @@ GP.interact = function () {
 GP.onDefeated = function (c, from) {
   if (c.dead) return;
   if (c.isPlayer) {
+    if (G.Meta && G.Meta.secondWind(c)) return;
+    if (G.Meta && G.Meta.hardcore()) { c.dead = true; G.Audio.play('defeat'); this.fx.burst(c.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xffffff, 30, 5); setTimeout(() => { if (this.player === c) G.Meta.permadeath(this); }, 2000); return; }
     c.dead = true;
     this.ui.toast('Твоё существо устало и возвращается на поляну…', 'bad', 3);
     G.Audio.play('defeat');
@@ -429,10 +443,11 @@ GP.onDefeated = function (c, from) {
   this.fx.text(c.pos.clone().add(new THREE.Vector3(0, c.rig.height + 0.6, 0)), 'Побеждён!', '#fff27a');
   const byPlayer = from && (from.isPlayer || (from.wild && from.wild.isFriend));
   if (byPlayer) this.gainXP(25 + c.level * 12, 'Победа над ' + c.p.name);
+  if (byPlayer && G.Meta) { G.Meta.event(this, 'kill', { c }); if (c.boss) G.Meta.onBossDown(this, c); }
   if (this.player.combatTarget === c) this.player.combatTarget = null;
   G.Carcass.make(this, c);
   c.carcassed = true;
-  this.respawnQueue.push(this.time + 25);
+  if (!c.boss) this.respawnQueue.push(this.time + 25);
 };
 
 GP.onEscaped = function (w) {
@@ -562,6 +577,7 @@ GP.updatePlayer = function (dt) {
       this.discovered.push(L.name);
       G.Audio.play('discover');
       this.gainXP(50, 'Открыто место «' + L.name + '»');
+      if (G.Meta) G.Meta.event(this, 'discover');
     }
   }
   // смена зоны
@@ -569,7 +585,7 @@ GP.updatePlayer = function (dt) {
   if (this.zoneT <= 0) {
     this.zoneT = 0.5;
     const z = G.zoneAt(pl.pos.x, pl.pos.z);
-    if (z !== this.zone) { if (this.zone) { this.ui.toast('Ты входишь: ' + G.ZONES[z].name, 'info', 3); G.Audio.play('discover'); } this.zone = z; }
+    if (z !== this.zone) { if (this.zone) { this.ui.toast('Ты входишь: ' + G.ZONES[z].name, 'info', 3); G.Audio.play('discover'); } this.zone = z; if (G.Meta) G.Meta.event(this, 'zone', { zone: z }); }
   }
   // свет вокруг светящегося существа
   const light = this.playerLight;
@@ -623,7 +639,8 @@ GP.loop = function (t) {
   G.Input.poll();
   this.ui.frame(dt);
   if (this.state === 'play' && this.scene) this.step(dt);
-  if (this.scene && (this.state === 'play' || this.state === 'pause' || this.state === 'card' || this.state === 'settings-game')) this.renderer.render(this.scene, this.camera);
+  else if (this.state === 'photo' && this.scene) { G.Meta.photoFrame(this, dt); this.fx.update(0, this.camera); }
+  if (this.scene && (this.state === 'play' || this.state === 'pause' || this.state === 'card' || this.state === 'settings-game' || this.state === 'journal' || this.state === 'photo')) this.renderer.render(this.scene, this.camera);
   G.Input.endFrame();
 };
 
@@ -632,6 +649,7 @@ GP.step = function (dt) {
   const I = G.Input;
   if (I.pressed('pause')) { if (this.placing) { G.Life.cancelPlace(this); } else { this.ui.openPause(); return; } }
   if (I.pressed('card')) { this.ui.openCard(); return; }
+  if (G.Meta && this.meta && G.Meta.keys(this)) return;
   this.updatePlayer(dt);
   for (const w of this.wilds) {
     const far = Math.hypot(w.pos.x - this.player.pos.x, w.pos.z - this.player.pos.z) > 95;
@@ -711,6 +729,7 @@ GP.step = function (dt) {
   }
   G.Carcass.update(this, dt);
   G.Life.update(this, dt);
+  if (G.Meta) G.Meta.update(this, dt);
   this.world.update(dt, pl.pos.x, pl.pos.z);
   this.updateCamera(dt);
   // под водой — синяя мгла

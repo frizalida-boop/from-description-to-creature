@@ -25,7 +25,7 @@ const U = G.UI.prototype;
 
 U.show = function (name) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-  const overlay = ['card', 'pause', 'settings'].indexOf(name) >= 0;
+  const overlay = ['card', 'pause', 'settings', 'journal'].indexOf(name) >= 0;
   if (overlay && this.game.player) $('hud').classList.add('active');
   $(name).classList.add('active');
   this.current = name;
@@ -410,6 +410,7 @@ U.updateHUD = function () {
   const fp = $('fps');
   if (g.settings.showFps) { fp.classList.remove('hidden'); fp.textContent = g.fps + ' FPS'; } else fp.classList.add('hidden');
   $('click-hint').classList.toggle('hidden', G.Input.locked || G.Input.lastDevice === 'pad' || g.state !== 'play');
+  if (G.Meta) G.Meta.hud(g);
 };
 
 U.frame = function (dt) {
@@ -432,6 +433,7 @@ U.padNav = function () {
   if (g.state === 'play') return;
   if (this.current === 'pause' && (I.padPressed(9) || I.padPressed(1))) { this.closeOverlay(); return; }
   if (this.current === 'card' && (I.padPressed(8) || I.padPressed(1))) { this.closeOverlay(); return; }
+  if (this.current === 'journal' && (I.padPressed(6) || I.padPressed(1))) { this.closeOverlay(); return; }
   if (this.current === 'settings' && I.padPressed(1)) { this.show(this.prevScreen); return; }
   const list = this.focusables();
   if (!list.length) return;
@@ -468,7 +470,7 @@ U.renderCard = function () {
     '<button class="small" data-stat="' + s + '" ' + (pl.points > 0 ? '' : 'disabled') + '>+</button><span class="sub">' + sub[s] + (pl.alloc[s] ? ' · вложено ' + pl.alloc[s] : '') + '</span></div>').join('');
   $('cd-stats').querySelectorAll('button[data-stat]').forEach(b => b.addEventListener('click', () => { g.spendPoint(b.dataset.stat); this.renderCard(); }));
   $('cd-level').innerHTML = '<div class="note">Опыт: ' + Math.floor(pl.xp) + ' / ' + G.xpNeed(pl.level) + '</div><div class="bar xp"><div style="width:' + (pl.xp / G.xpNeed(pl.level) * 100) + '%"></div></div>' +
-    '<p class="note">Опыт дают победы, дружба и новые места. Каждый уровень — 3 очка статов.</p>';
+    '<p class="note">Опыт дают победы, дружба и новые места. Каждый уровень — 3 очка статов и 1 очко навыков (журнал).</p>';
   const keys = ['ab1', 'ab2', 'ab3'];
   $('cd-abil').innerHTML = pl.abilities.map(id => {
     const a = G.ABILITY_BY_ID[id];

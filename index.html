@@ -78,6 +78,7 @@
         <div><h4>Характер</h4><div id="pv-axes" class="bars"></div><p id="pv-beh" class="note"></p></div>
         <div><h4>Статы (бюджет 30 очков)</h4><div id="pv-stats" class="bars"></div></div>
       </div>
+      <div class="diff-row"><span class="note">Сложность:</span><button id="diff-peaceful" class="small">🕊 Мирный</button><button id="diff-normal" class="small on">⚔ Обычный</button><button id="diff-hardcore" class="small">💀 Хардкор</button><span id="diff-note" class="note"></span></div>
       <div class="row">
         <button id="btn-reroll" class="big">Пересоздать</button>
         <button id="btn-go" class="big accent">В мир</button>
@@ -97,7 +98,11 @@
     <div class="row small-gap"><span id="lvl"></span><div class="bar xp"><div id="xp-fill"></div></div></div>
     <div id="food" class="note"></div>
     <div id="points-hint" class="note hidden"></div>
+    <div id="sp-hint" class="note hidden"></div>
+    <div id="hud-info2" class="note"></div>
+    <div id="quest-track" class="panel"></div>
   </div>
+  <div id="boss-bar" class="hidden"><div id="boss-name"></div><div class="bar"><div id="boss-fill"></div></div></div>
   <div id="grip-bar" class="hidden"><div id="grip-text"></div><div class="bar"><div id="grip-fill"></div></div></div>
   <div id="hud-target" class="panel hidden">
     <div id="tg-name"></div>
@@ -127,7 +132,7 @@
       <div>
         <h3>Способности</h3>
         <div id="cd-abil"></div>
-        <p class="note">Новые способности открываются на уровнях 3, 5, 8, 11, 14…</p>
+        <p class="note">Новые способности открываются на уровнях 3, 5, 8, 11, 14… и в дереве навыков (журнал, J).</p>
       </div>
       <div>
         <h3>Характер</h3>
@@ -136,6 +141,30 @@
         <div id="cd-friends" class="note"></div>
       </div>
     </div>
+  </div>
+</section>
+
+<!-- Журнал -->
+<section id="journal" class="screen overlay">
+  <div class="panel journal-box">
+    <div class="row between"><h2>Журнал</h2><button id="btn-jr-close" class="small">Закрыть (J)</button></div>
+    <div id="jr-tabs" class="tabs"><button data-tab="quests">📜 Задания</button><button data-tab="skills">🌳 Навыки</button><button data-tab="pack">🐾 Стая</button><button data-tab="dex">📖 Энциклопедия</button></div>
+    <div id="jr-body"></div>
+  </div>
+</section>
+
+<!-- Фоторежим -->
+<section id="photo" class="screen">
+  <div id="photo-bar" class="panel">📷 Фоторежим · мышь — вращать камеру · колесо — приблизить · 1–5 — фильтр: <b id="photo-filter"></b> · ЛКМ или Enter — снимок · H — скрыть подсказку · P или Esc — выход</div>
+  <div id="photo-flash"></div>
+</section>
+
+<!-- Конец игры (хардкор) -->
+<section id="gameover" class="screen">
+  <div class="menu-box panel">
+    <h2>💀 Конец пути</h2>
+    <p id="go-text" class="note"></p>
+    <button id="btn-go-menu" class="big accent">В меню</button>
   </div>
 </section>
 
@@ -199,11 +228,13 @@
 <script src="js/input.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/world.js"></script>
+<script src="js/seasons.js"></script>
 <script src="js/fx.js"></script>
 <script src="js/creature.js"></script>
 <script src="js/game.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/builder.js"></script>
+<script src="js/meta.js"></script>
 <script>
   window.addEventListener('load', function () {
     if (!window.THREE) { document.body.innerHTML = '<p style="color:#fff;padding:40px">Не удалось загрузить lib/three.min.js</p>'; return; }

@@ -223,7 +223,8 @@ G.Life = {
     if (pl.layCd > 0) { game.ui.toast('Следующее яйцо — через ' + Math.ceil(pl.layCd) + ' с', 'warn', 1.5); return true; }
     if (pl.hunger < 40) { game.ui.toast('Слишком голодна, чтобы отложить яйцо — поешь', 'warn', 2.5); return true; }
     pl.hunger -= 15; pl.layCd = 20;
-    this.addEgg(game, pl.p.colors.secondary, 0, this.childPassport(pl.p, null));
+    const mate = G.Meta ? G.Meta.mate(game) : null;
+    this.addEgg(game, pl.p.colors.secondary, 0, this.childPassport(pl.p, mate ? mate.p : null));
     pl.playAct('brace', 0.8);
     G.Audio.play('heal');
     game.ui.toast('Яйцо отложено (' + n.eggs.length + '/' + G.MAX_EGGS + '). Через 3 минуты вылупится детёныш.', 'good', 3);
@@ -233,6 +234,8 @@ G.Life = {
   npcLay(c) {
     const game = c.game, n = game.nest;
     if (!n || n.eggs.length >= G.MAX_EGGS || c.layCd > 0) return;
+    const mate = G.Meta ? G.Meta.mate(game) : null;
+    if (mate && mate !== c) return;
     c.layCd = 40; c.hunger -= 12;
     this.addEgg(game, c.p.colors.secondary, 0, this.childPassport(game.player.p, c.p));
     game.ui.toast(c.p.name + ' отложила яйцо в твоё гнездо (' + n.eggs.length + '/' + G.MAX_EGGS + ')', 'good', 3);
@@ -244,9 +247,22 @@ G.Life = {
     delete p.drawing; if (a.drawing) p.drawing = a.drawing;
     const r = Math.random;
     const mix = (x, y) => { const c = new THREE.Color(x); if (y != null) c.lerp(new THREE.Color(y), 0.5); const o = {}; c.getHSL(o); c.setHSL((o.h + (r() - 0.5) * 0.04 + 1) % 1, o.s, G.clamp(o.l + (r() - 0.5) * 0.12, 0.05, 0.9)); return c.getHex(); };
-    p.colors.primary = mix(a.colors.primary, b && b.species === a.species ? b.colors.primary : null);
-    p.colors.secondary = mix(a.colors.secondary, b && b.species === a.species ? b.colors.secondary : null);
-    if (b && b.pattern && r() < 0.5 && b.species === a.species) p.pattern = b.pattern;
+    // черты обоих родителей: окраска, узор, шкура, детали и размер
+    p.colors.primary = mix(a.colors.primary, b ? b.colors.primary : null);
+    p.colors.secondary = mix(a.colors.secondary, b ? b.colors.secondary : null);
+    if (b) {
+      if (b.pattern && r() < 0.5) p.pattern = b.pattern;
+      if (b.skin && r() < 0.35) p.skin = b.skin;
+      p.size = G.clamp((a.size + b.size) / 2 * (0.92 + r() * 0.16), 0.4, 2.2);
+      if (b.body === a.body) {
+        if (b.parts && p.parts) ['ears', 'tail', 'horns', 'snout'].forEach(k => { if (b.parts[k] != null && r() < 0.5) p.parts[k] = b.parts[k]; });
+        if (b.parts3d && p.parts3d) for (const k in b.parts3d) if (k !== 'body' && k !== 'npc' && r() < 0.5) p.parts3d[k] = b.parts3d[k];
+      }
+      if (b.glow && r() < 0.5) p.glow = true;
+      p.parents = [a.name, b.name];
+    }
+    delete p.mutation; delete p.mutationName;
+    if (G.Meta && r() < 0.12) G.Meta.mutate(p, r);
     p.seed = Math.floor(r() * 99999) + 1;
     p.name = G.makeName(G.rng(p.seed));
     p.sex = r() < 0.5 ? 'f' : 'm';
@@ -263,7 +279,7 @@ G.Life = {
     game.wilds.push(w);
     game.fx.burst(new THREE.Vector3(n.x, G.heightAt(n.x, n.z) + 0.5, n.z), 0xfff27a, 22, 3);
     G.Audio.play('discover');
-    game.ui.toast('Вылупился детёныш ' + p.name + (p.sex === 'f' ? ' (девочка)' : ' (мальчик)') + '! Корми его: ' + G.keyName(G.Input.bindings.interact) + ' рядом с ним — ягодой, или ешь рядом, и он поест с тобой.', 'good', 6);
+    game.ui.toast('Вылупился детёныш ' + p.name + (p.sex === 'f' ? ' (девочка)' : ' (мальчик)') + (p.parents ? ', родители: ' + p.parents.join(' и ') : '') + (p.mutationName ? '. Редкая мутация: ' + p.mutationName + '!' : '') + '! Корми его: ' + G.keyName(G.Input.bindings.interact) + ' рядом с ним — ягодой, или ешь рядом, и он поест с тобой.', 'good', 6);
   },
   // Игрок кормит детёныша.
   feedBaby(game, w) {

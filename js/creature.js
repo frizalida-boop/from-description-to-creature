@@ -58,12 +58,12 @@ G.Creature = function (game, passport, opts) {
 const C = G.Creature.prototype;
 
 C.stat = function (s) { return this.p.stats[s] + this.alloc[s]; };
-C.maxHp = function () { return Math.round((60 + this.stat('health') * 14) * G.growPower(this.growth == null ? 1 : this.growth)); };
-C.maxEn = function () { return Math.round(50 + this.stat('energy') * 10); };
-C.speed = function () { return 3.0 + this.stat('speed') * 0.48 + (this.p.size > 1.2 ? 0.4 : 0); };
-C.atk = function () { return (4 + this.stat('attack') * 2.2) * G.growPower(this.growth == null ? 1 : this.growth) * (this.hunger < 20 || this.thirst < 20 ? 0.8 : 1); };
-C.maxSt = function () { return Math.round(60 + this.stat('speed') * 5 + this.stat('energy') * 3 + (this.p.body === 'bird' ? 15 : 0) + (this.p.body === 'fish' ? 20 : 0)); };
-C.defMult = function () { return 1 - Math.min(0.6, this.stat('defense') * 0.045); };
+C.maxHp = function () { return Math.round((60 + this.stat('health') * 14) * G.growPower(this.growth == null ? 1 : this.growth) * (G.Meta ? G.Meta.hpMul(this) : 1)); };
+C.maxEn = function () { return Math.round((50 + this.stat('energy') * 10) * (G.Meta ? G.Meta.enMul(this) : 1)); };
+C.speed = function () { return (3.0 + this.stat('speed') * 0.48 + (this.p.size > 1.2 ? 0.4 : 0)) * (G.Meta ? G.Meta.spdMul(this) : 1); };
+C.atk = function () { return (4 + this.stat('attack') * 2.2) * G.growPower(this.growth == null ? 1 : this.growth) * (this.hunger < 20 || this.thirst < 20 ? 0.8 : 1) * (G.Meta ? G.Meta.atkMul(this) : 1); };
+C.maxSt = function () { return Math.round(60 + this.stat('speed') * 5 + this.stat('energy') * 3 + (this.p.body === 'bird' ? 15 : 0) + (this.p.body === 'fish' ? 20 : 0)) * (G.Meta ? G.Meta.stMul(this) : 1); };
+C.defMult = function () { return (1 - Math.min(0.6, this.stat('defense') * 0.045)) * (G.Meta ? G.Meta.defMul(this) : 1); };
 C.hasLight = function () { return this.p.glow || this.buff.aura > 0 || this.p.element === 'fire'; };
 C.forward = function () { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); };
 C.title = function () { return this.p.name + ' (' + this.p.speciesName + ')'; };
@@ -92,6 +92,7 @@ C.enemies = function () {
 C.damage = function (amount, from, opt) {
   opt = opt || {};
   if (this.dead || this.buff.untarget > 0) return 0;
+  if (G.Meta) amount = G.Meta.dmgIn(this, from, amount);
   let dmg = amount * this.defMult();
   if (this.buff.def > 0) dmg *= 0.35;
   dmg = Math.max(1, Math.round(dmg));
@@ -114,6 +115,7 @@ C.damage = function (amount, from, opt) {
   if (this.wild) this.onHurt(from);
   if (this.isPlayer && from && from.wild) this.combatTarget = from;
   if (from && from.isPlayer && this.wild) from.combatTarget = this;
+  if (this.hp > 0 && G.Meta && game.meta) G.Meta.onHit(this, dmg, from);
   if (this.hp <= 0) { this.hp = 0; this.game.onDefeated(this, from); }
   return dmg;
 };
@@ -145,7 +147,7 @@ C.meleeAttack = function (mult, wide) {
     this.playAct('dive', 0.7); G.Audio.play('swing');
     return true;
   }
-  this.attackCd = 0.55 + (this.isPlayer ? 0 : 0.7);
+  this.attackCd = (0.55 + (this.isPlayer ? 0 : 0.7)) * (G.Meta ? G.Meta.meleeCdMul(this) : 1);
   this.attackT = 0.001;
   G.Audio.play('swing');
   const fwd = this.forward();
@@ -179,13 +181,14 @@ C.useAbility = function (id) {
   if (a && a.kind === 'fly' && this.buff.fly > 0) { this.endFlight(); return true; }
   if (a && (a.kind === 'grab' || a.kind === 'latch') && this.grip) { G.Grapple.release(this, true); return true; }
   if (a && a.kind === 'fly' && !G.Life.canFly(this)) { if (this.isPlayer) this.game.ui.toast('Ты ещё слишком мал, чтобы летать: крылья окрепнут к 25% роста (сейчас ' + Math.floor(this.growth * 100) + '%)', 'warn', 2.5); return false; }
+  if (a && a.kind === 'fly' && G.Meta && !G.Meta.canFly(this)) { if (this.isPlayer) this.game.ui.toast('Крыло повреждено — летать нельзя, пока не заживёт', 'warn', 2); return false; }
   if (this.heldBy) { if (this.isPlayer) this.game.ui.toast('Сначала вырвись: жми ' + G.keyName(G.Input.bindings.jump), 'warn', 1); return false; }
   if (!this.canUse(id)) {
     if (this.isPlayer && a) this.game.ui.toast(this.cds[id] > 0 ? a.name + ': перезарядка' : 'Мало энергии', 'warn', 0.8);
     return false;
   }
   this.en -= a.energy;
-  this.cds[id] = a.cd;
+  this.cds[id] = a.cd * (G.Meta ? G.Meta.cdMul(this) : 1);
   const game = this.game, fx = game.fx, P = a.p;
   const fwd = this.forward();
   const center = this.pos.clone().add(new THREE.Vector3(0, this.rig.height * 0.5, 0));
@@ -343,7 +346,7 @@ C.endFlight = function () {
 // ---------- Обновление (общая физика) ----------
 C.updateCommon = function (dt, wantDir, speedMul) {
   const game = this.game;
-  if (!this.dead) G.Life.tick(this, dt);
+  if (!this.dead) { G.Life.tick(this, dt); if (G.Meta && game.meta) G.Meta.tick(this, dt); }
   for (const k in this.cds) if (this.cds[k] > 0) this.cds[k] -= dt;
   for (const k in this.status) if (this.status[k] > 0) this.status[k] -= dt;
   for (const k in this.buff) if (this.buff[k] > 0) this.buff[k] -= dt;
@@ -403,6 +406,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   if (diving && this.pos.y > top) { this.pos.y = top; this.vel.y = Math.min(0, this.vel.y); }
   const fl = water && !swimmer ? Math.max(ground, G.WATER_Y - 0.6 * this.p.size) : ground;
   if (this.pos.y <= fl) {
+    const fallV = !this.onGround && !this.leapSlam && !this.thrownBy && !water && !flying && !(this.leapT > 0) ? -this.vel.y : 0;
+    if (fallV > 17 && G.Meta && game.meta) G.Meta.fall(this, fallV);
     if (this.thrownBy && !this.onGround) { const by = this.thrownBy; this.thrownBy = null; this.damage(by.atk() * 1.2, by, { knock: 2 }); this.status.stun = Math.max(this.status.stun, 1.2); }
     if (!this.onGround && this.leapSlam) {
       this.leapSlam = false;
@@ -473,6 +478,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   this.rig.group.position.x = this.pos.x; this.rig.group.position.z = this.pos.z;
   if (this.buff.untarget <= 0) this.rig.group.position.y = this.pos.y;
   this.rig.group.rotation.y = this.yaw;
+  if (G.Meta) G.Meta.limp(this);
   // под водой тело наклоняется по направлению плавания
   const wantPitch = this.diving ? -G.clamp(Math.atan2(this.vel.y, Math.max(1, Math.hypot(this.vel.x, this.vel.z))), -0.9, 0.9) : 0;
   if (wantPitch || this.rig.group.rotation.x) { this.rig.group.rotation.order = 'YXZ'; this.rig.group.rotation.x = G.damp(this.rig.group.rotation.x, wantPitch, 5, dt); }
@@ -650,6 +656,7 @@ C.decide = function (dP) {
   // Друг: следует за игроком и помогает в бою.
   if (w.isFriend) {
     if (G.Life.babyThink(this)) return;
+    if (G.Meta && G.Meta.roleThink(this, dP)) return;
     // ночью стая собирается у логова, если игрок рядом с ним
     if (game.den && world.isNight() && G.dist2(player.pos.x, player.pos.z, game.den.x, game.den.z) < 30 && w.state !== 'attack') { w.home = { x: game.den.x, z: game.den.z }; if (w.state !== 'eat' && w.state !== 'forage') w.state = 'wander'; return; }
     const enemy = player.combatTarget && !player.combatTarget.dead && player.combatTarget.wild && !player.combatTarget.wild.isFriend ? player.combatTarget : null;
@@ -665,7 +672,7 @@ C.decide = function (dP) {
           }
         }
       }
-    } else if (w.state === 'attack' && (!w.target || w.target.dead || !w.target.wild || !w.target.wild.hostile)) w.state = 'follow';
+    } else if (w.state === 'attack' && (!w.target || w.target.dead || !w.target.wild || (!w.target.wild.hostile && !(w.role === 'hunter' && w.target.pos.distanceTo(this.pos) < 30)))) w.state = 'follow';
     if (w.state === 'forage' || w.state === 'eat') { if (dP > 30) w.state = 'follow'; return; }
     if (w.state !== 'attack' && G.Survival.npcThink(this)) return;
     if (w.state !== 'attack') w.state = 'follow';
@@ -675,6 +682,7 @@ C.decide = function (dP) {
     return;
   }
 
+  if (this.boss && G.Meta && G.Meta.bossThink(this, dP)) return;
   // Страхи: огонь (для лесных), испуг.
   if (this.status.fear > 0) { w.state = 'flee'; return; }
   const fire = world.nearestFire(this.pos.x, this.pos.z);
@@ -692,6 +700,7 @@ C.decide = function (dP) {
   let R = 15 * (1 - pl.stat('stealth') * 0.04) * (pl.crouch ? 0.55 : 1);
   if (pl.hasLight() && a.curiosity > 0.2) R *= 1.5; // светящихся замечают издалека
   if (!this.hasLight() && world.lightAt(this.pos.x, this.pos.z) < 0.15) R *= 0.8;
+  if (G.Meta) R *= G.Meta.detectMul();
   const decoy = game.decoys.find(d => d.owner === pl && d.pos.distanceTo(this.pos) < R);
   const visible = !pl.dead && dP < R && pl.buff.stealth <= 0 && pl.buff.untarget <= 0 && !game.inSmoke(pl.pos);
 
@@ -730,7 +739,7 @@ C.decide = function (dP) {
     const moving = pl.moveAmount > 0.6 && !pl.crouch;
     const nearHome = G.dist2(pl.pos.x, pl.pos.z, w.home.x, w.home.z) < 7;
     // агрессивные нападают (или защищают территорию)
-    if (w.friend < 40 && ((a.aggression > 0.35 && a.bravery > -0.35 && !(scary && a.bravery < 0.3)) || (a.aggression > 0.05 && nearHome && dP < 6))) {
+    if (w.friend < 40 && !(G.Meta && G.Meta.peaceful()) && ((a.aggression > 0.35 && a.bravery > -0.35 && !(scary && a.bravery < 0.3)) || (a.aggression > 0.05 && nearHome && dP < 6))) {
       w.hostile = true; w.state = 'attack'; w.target = pl; w.lostT = 0;
       game.ui.toastNear(this, this.p.name + ' нападает!', 'bad');
       return;
