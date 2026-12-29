@@ -107,6 +107,7 @@ GP.teardown = function () {
 // Новая игра с паспортом из экрана создания.
 GP.startNew = async function (passport) {
   await this.waitAssets();
+  try { await G.Drawn.prepare(passport); } catch (e) { console.warn(e); }
   this.buildScene();
   this.discovered = []; this.food = 2; this.time = 0;
   this.player = new G.Creature(this, passport, { player: true, x: 0, z: 0, yaw: Math.PI });
@@ -207,6 +208,7 @@ GP.loadGame = async function () {
   try { d = JSON.parse(localStorage.getItem(G.SAVE_KEY)); } catch (e) { d = null; }
   if (!d || !d.passport) { this.ui.toast('Сохранение не найдено', 'warn', 2); return false; }
   await this.waitAssets();
+  try { await G.Drawn.prepare(d.passport); } catch (e) { console.warn(e); }
   this.buildScene();
   this.discovered = d.discovered || []; this.food = d.food || 0; this.time = 0;
   if (d.dayTime != null) this.world.dayTime = d.dayTime;

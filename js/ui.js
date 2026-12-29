@@ -87,6 +87,33 @@ U.bindUI = function () {
   click('btn-go', async () => { if (!this.passport) return; this.stopPreview(); await g.startNew(this.passport); });
   click('btn-back-menu', () => { this.stopPreview(); this.show('menu'); });
 
+  // рисование существа
+  this.mode = 'text';
+  this.pad = G.DrawPad($('draw-canvas'));
+  const setMode = (m) => {
+    this.mode = m;
+    $('tab-text').classList.toggle('on', m === 'text'); $('tab-draw').classList.toggle('on', m === 'draw');
+    $('draw-box').classList.toggle('hidden', m !== 'draw'); $('examples').classList.toggle('hidden', m === 'draw');
+    document.querySelector('.create-left').classList.toggle('drawing', m === 'draw');
+    $('create-title').textContent = m === 'draw' ? 'Нарисуй своё существо' : 'Опиши своё существо';
+    $('desc').placeholder = m === 'draw' ? 'Характер и способности (необязательно): например, добрый, умеет лечить' : 'Например: застенчивая светящаяся лиса, которая умеет телепортироваться';
+  };
+  click('tab-text', () => setMode('text')); click('tab-draw', () => setMode('draw'));
+  const sw = $('draw-colors');
+  ['#2a2320', '#ffffff', '#8a5a3a', '#e07a2e', '#f2c94c', '#4caf50', '#3a7bd5', '#8e5bd6', '#f28fb6', '#d64541', '#9aa0a6'].forEach((col, i) => {
+    const b = document.createElement('button'); b.style.background = col; b.title = col; if (!i) b.classList.add('on');
+    b.addEventListener('click', () => { this.pad.color = col; $('draw-color').value = col; sw.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); });
+    sw.appendChild(b);
+  });
+  $('draw-color').addEventListener('input', (e) => { this.pad.color = e.target.value; sw.querySelectorAll('button').forEach(x => x.classList.remove('on')); });
+  $('draw-size').addEventListener('input', (e) => { this.pad.size = +e.target.value; });
+  const setTool = (t) => { this.pad.tool = t; ['brush', 'fill', 'eraser'].forEach(k => $('tool-' + k).classList.toggle('on', k === t)); };
+  click('tool-brush', () => setTool('brush')); click('tool-fill', () => setTool('fill')); click('tool-eraser', () => setTool('eraser'));
+  this.drawView = 'side';
+  const setView = (v) => { this.drawView = v; view-side.classList.toggle('on', v === 'side'); view-front.classList.toggle('on', v === 'front'); };
+  click('view-side', () => setView('side')); click('view-front', () => setView('front'));
+  click('tool-undo', () => this.pad.undoLast()); click('tool-clear', () => this.pad.clear());
+  window.addEventListener('keydown', (e) => { if (this.mode === 'draw' && (e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !$('create').classList.contains('hidden')) { e.preventDefault(); this.pad.undoLast(); } });
   // карточка и пауза
   click('btn-card-close', () => this.closeOverlay());
   click('btn-resume', () => this.closeOverlay());
@@ -135,11 +162,21 @@ U.doCreate = async function () {
   const seed = Math.max(1, Math.floor(+$('seed').value || 1));
   const st = $('ai-status');
   const t0 = performance.now();
-  st.textContent = 'ИИ разбирает описание…';
+  st.textContent = this.mode === 'draw' ? 'ИИ превращает рисунок в модель…' : 'ИИ разбирает описание…';
   $('btn-create').disabled = true;
   const timer = setInterval(() => { st.textContent = 'ИИ разбирает описание… ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с'; }, 100);
   try {
-    const res = await G.AI.create(text, seed, this.game.settings);
+    let png = null;
+    if (this.mode === 'draw') {
+      if (this.pad.isEmpty()) throw new Error('сначала нарисуй существо');
+      png = this.pad.toPNG();
+    }
+    const res = await G.AI.create(text, seed, this.game.settings, png);
+    if (png) {
+      res.passport.drawing = { png, view: this.drawView };
+      const d = await G.Drawn.prepare(res.passport);
+      if (!d) { delete res.passport.drawing; throw new Error('не получилось найти контур — обведи существо замкнутой линией'); }
+    }
     this.passport = res.passport;
     st.textContent = 'Готово за ' + (res.ms / 1000).toFixed(2) + ' с · ' + (res.passport.source === 'claude' ? 'разобрал Claude' : 'разобрал локальный ИИ') + (res.note ? ' · ' + res.note : '');
     this.renderPreview(res.passport);

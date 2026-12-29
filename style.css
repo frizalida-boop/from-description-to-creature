@@ -118,3 +118,15 @@ label input[type=range] { width: 160px; vertical-align: middle; }
 #loading { position: fixed; inset: 0; z-index: 9; background: rgba(4, 8, 24, 0.8); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-size: 18px; }
 .spinner { width: 46px; height: 46px; border: 4px solid #ffffff22; border-top-color: #7ff6ff; border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* рисование существа */
+.tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+.tabs button.on, .draw-tools button.on { background: rgba(120, 160, 255, 0.55); border-color: #9fc0ff; }
+#draw-canvas { width: 100%; aspect-ratio: 4 / 3; background: #f4f1ea; border-radius: 10px; touch-action: none; cursor: crosshair; display: block; }
+.draw-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.swatches { display: flex; flex-wrap: wrap; gap: 4px; }
+.swatches button { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.35); }
+.swatches button.on { border-color: #fff; transform: scale(1.15); }
+#draw-color { width: 30px; height: 26px; padding: 0; }
+#draw-size { width: 90px; }
+.create-left.drawing { width: 430px; }

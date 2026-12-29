@@ -153,7 +153,7 @@ G.AI = {
     return sc;
   },
 
-  async parseClaude(text, settings) {
+  async parseClaude(text, settings, image) {
     const sys = 'Ты разбираешь описание существа для детской сказочной игры (10+) и заполняешь паспорт существа. ' +
       'species: ближайший вид из списка (other, если ничего не подходит). ' +
       'traits: шесть осей характера от -1 до 1 (0 — нейтрально), выводи их из слов описания. ' +
@@ -162,16 +162,17 @@ G.AI = {
       'colors и materials — только то, что сказано или явно подразумевается видом. ' +
       'decor: слова описания, которые не стали механикой (оформление), в именительном падеже. ' +
       'name: короткое милое имя на русском. overpowered: true, если просят всемогущество или неуязвимость.' +
+      (image ? ' Приложен рисунок игрока — это и есть существо (вид сбоку): определи вид, цвета и способности по рисунку и по описанию, если оно есть.' : '') +
       (G.Assets && (G.Assets.ready || G.Assets.npcReady) ? ' parts: npc — цельная модель существа (главное: выбери вид, ближе всего к описанию); остальные слоты — запасные детали и рога/крылья. для каждого слота выбери деталь 3D-модели, которая лучше всего подходит описанию (по тегам и видам). Каталог: ' + JSON.stringify(G.Assets.catalog()) : '');
     const body = {
       model: settings.aiModel || 'claude-opus-5-5',
       max_tokens: 2000,
       output_config: { effort: 'low', format: { type: 'json_schema', schema: this.schema() } },
       system: sys,
-      messages: [{ role: 'user', content: 'Описание: ' + text }],
+      messages: [{ role: 'user', content: image ? [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: image.split(',')[1] } }, { type: 'text', text: 'Рисунок существа. Описание: ' + text }] : 'Описание: ' + text }],
     };
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 9000);
+    const timer = setTimeout(() => ctrl.abort(), image ? 20000 : 9000);
     try {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
@@ -218,12 +219,12 @@ G.AI = {
   },
 
   // Главная точка входа: текст -> паспорт. Возвращает {passport, ms, note}.
-  async create(rawText, seed, settings) {
+  async create(rawText, seed, settings, image) {
     const t0 = performance.now();
     const f = G.filterText(rawText);
     let text = f.text;
     if (!text) text = 'загадочное существо';
-    const key = G.hash(G.norm(text) + (G.Assets && G.Assets.ready ? '|parts' + Object.keys(G.Assets.parts).length : '')).toString(36);
+    const key = G.hash(G.norm(text) + (G.Assets && G.Assets.ready ? '|parts' + Object.keys(G.Assets.parts).length : '') + (image ? '|img' + G.hash(image) : '')).toString(36);
     let intent = null, note = '';
     const useClaude = settings && settings.aiMode === 'claude' && settings.apiKey;
     if (useClaude) {
@@ -231,7 +232,7 @@ G.AI = {
       if (cache[key]) intent = cache[key];
       else {
         try {
-          intent = await this.parseClaude(text, settings);
+          intent = await this.parseClaude(text, settings, image);
           cache[key] = intent; this.saveCache(cache);
         } catch (e) {
           note = 'Claude недоступен (' + (e.name === 'AbortError' ? 'долго нет ответа' : e.message) + '), описание разобрано локально.';

@@ -28,7 +28,25 @@
 <section id="create" class="screen">
   <div class="create-wrap">
     <div class="create-left panel">
-      <h2>Опиши своё существо</h2>
+      <div class="tabs"><button id="tab-text" class="small on">Словами</button><button id="tab-draw" class="small">Рисунком</button></div>
+      <h2 id="create-title">Опиши своё существо</h2>
+      <div id="draw-box" class="hidden">
+        <canvas id="draw-canvas" width="640" height="480"></canvas>
+        <div class="draw-tools">
+          <div id="draw-colors" class="swatches"></div>
+          <input id="draw-color" type="color" value="#2a2320" title="Свой цвет">
+          <input id="draw-size" type="range" min="3" max="40" value="10" title="Толщина">
+        </div>
+        <div class="draw-tools">
+          <button id="tool-brush" class="small on" title="Кисть">✏️ Кисть</button>
+          <button id="tool-fill" class="small" title="Заливка">🪣 Заливка</button>
+          <button id="tool-eraser" class="small" title="Ластик">🧽 Ластик</button>
+          <button id="tool-undo" class="small" title="Отменить (Ctrl+Z)">↶</button>
+          <button id="tool-clear" class="small" title="Очистить">🗑</button>
+        </div>
+        <div class="draw-tools"><span class="note">На рисунке:</span><button id="view-side" class="small on">вид сбоку</button><button id="view-front" class="small">вид спереди</button></div>
+        <div class="note">Нарисуй существо <b>сбоку мордой вправо</b> или <b>спереди</b>, лапы внизу. Обведи контур и закрась заливкой — модель повторит форму и цвета рисунка. Ниже можно описать характер и способности (необязательно).</div>
+      </div>
       <textarea id="desc" maxlength="200" placeholder="Например: застенчивая светящаяся лиса, которая умеет телепортироваться"></textarea>
       <div class="row between"><span id="desc-count" class="note">0 / 200</span>
         <label class="note">Сид <input id="seed" type="number" min="1" max="999999" value="1"><button id="btn-dice" class="small" title="Случайный сид">🎲</button></label></div>
@@ -165,6 +183,7 @@
 <script src="js/data.js"></script>
 <script src="js/passport.js"></script>
 <script src="js/model.js"></script>
+<script src="js/drawn.js"></script>
 <script src="js/assets.js"></script>
 <script src="js/input.js"></script>
 <script src="js/audio.js"></script>

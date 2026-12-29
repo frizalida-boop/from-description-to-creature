@@ -18,6 +18,9 @@ G.glowTexture = (function () {
 })();
 
 G.buildModel = function (p) {
+  if (p.drawing && G.buildDrawnModel) {
+    try { const rig = G.buildDrawnModel(p); if (rig) return rig; } catch (e) { console.warn('Модель из рисунка не собралась', e); }
+  }
   if (p.parts3d && p.parts3d.npc && G.Assets && G.Assets.npcReady) {
     try { const rig = G.buildNpcModel(p); if (rig) return rig; } catch (e) { console.warn('Модель со скелетом не собралась', e); }
   }
@@ -351,6 +354,7 @@ G.rigOpacity = function (rig, op) {
 // Процедурная анимация. s: {phase, move (0..1), time, pose, axes, air, glide, look, attack (0..1), crouch, sleep}
 G.animateRig = function (rig, s, dt) {
   if (rig.skinned) return G.animateSkinned(rig, s, dt);
+  if (rig.drawn) return G.animateDrawn(rig, s, dt);
   const a = s.axes;
   const mv = s.move;
   const t = s.time;
