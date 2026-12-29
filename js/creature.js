@@ -65,6 +65,26 @@ C.atk = function () { return (4 + this.stat('attack') * 2.2) * G.growPower(this.
 C.maxSt = function () { return Math.round(60 + this.stat('speed') * 5 + this.stat('energy') * 3 + (this.p.body === 'bird' ? 15 : 0) + (this.p.body === 'fish' ? 20 : 0)) * (G.Meta ? G.Meta.stMul(this) : 1); };
 C.defMult = function () { return (1 - Math.min(0.6, this.stat('defense') * 0.045)) * (G.Meta ? G.Meta.defMul(this) : 1); };
 C.hasLight = function () { return this.p.glow || this.buff.aura > 0 || this.p.element === 'fire'; };
+// Взгляд вперёд: если на пути дерево или камень, сворачивает в сторону, куда обойти короче.
+C.steerAround = function (dir) {
+  const w = this.game && this.game.world; if (!w || !w.grid) return;
+  const len = Math.hypot(dir.x, dir.z); if (len < 0.01) return;
+  const fx = dir.x / len, fz = dir.z / len, look = 2.5 + this.rig.radius * 2, rad = this.rig.radius * 0.8;
+  const cx = Math.floor(this.pos.x / 8), cz = Math.floor(this.pos.z / 8); let best = null, bestD = look;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const arr = w.grid.get((cx + i) + ',' + (cz + j)); if (!arr) continue;
+    for (const c of arr) {
+      const dx = c.x - this.pos.x, dz = c.z - this.pos.z, ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > look) continue;
+      const side = dx * fz - dz * fx;                 // > 0 — препятствие справа
+      if (Math.abs(side) < c.r + rad + 0.3 && ahead < bestD) { bestD = ahead; best = side; }
+    }
+  }
+  if (best == null) return;
+  const k = (1 - bestD / look) * 1.4, s = best > 0 ? -1 : 1;    // уходим от препятствия
+  dir.x = fx + fz * s * k; dir.z = fz - fx * s * k;
+  const l2 = Math.hypot(dir.x, dir.z); dir.x = dir.x / l2 * len; dir.z = dir.z / l2 * len;
+};
 C.forward = function () { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); };
 C.title = function () { return this.p.name + ' (' + this.p.speciesName + ')'; };
 C.isFriendly = function () { return this.isPlayer || (this.wild && this.wild.isFriend); };
@@ -378,8 +398,13 @@ C.updateCommon = function (dt, wantDir, speedMul) {
 
   const pinned = (this.heldBy || this.grip) && G.Grapple.pin(this, dt);
   if (!pinned) {
+  // дикие обходят деревья и камни заранее, а не упираются в них
+  if (!this.isPlayer && !flying && (wantDir.x || wantDir.z)) this.steerAround(wantDir);
   const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
-  const accel = flying ? 3.5 : this.onGround ? 12 : 4;
+  // инерция: крупные разгоняются и тормозят медленнее, торможение чуть резче разгона
+  const heavy = 1 / Math.max(1, Math.sqrt(this.p.size * (this.gScale || 1)));
+  const braking = target.lengthSq() < this.vel.x * this.vel.x + this.vel.z * this.vel.z;
+  const accel = (flying ? 3.5 : this.onGround ? Math.max(4, 12 * heavy) : 4) * (braking ? 1.3 : 1);
   this.vel.x = G.damp(this.vel.x, target.x, this.dashT > 0 ? 1 : accel, dt);
   this.vel.z = G.damp(this.vel.z, target.z, this.dashT > 0 ? 1 : accel, dt);
   if (this.dashT > 0) this.dashT -= dt;
@@ -435,7 +460,9 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   this.moveAmount = pinned ? (this.heldBy ? 0.7 : 0.2) : G.clamp(hs / Math.max(1, this.speed()), 0, 1.3);
   if (hs > 0.3 && this.status.stun <= 0 && (!this.faceLock || this.faceLock <= 0)) {
     const want = Math.atan2(this.vel.x, this.vel.z);
-    const dy = G.angleDiff(this.yaw, want) * Math.min(1, dt * (flying ? 4 : 10));
+    // шагом поворачивает круто, на бегу и в полёте — широкой дугой
+    const turnRate = flying ? 4 / (1 + hs * 0.04) : Math.max(3, 10 / (1 + hs * 0.12));
+    const dy = G.angleDiff(this.yaw, want) * Math.min(1, dt * turnRate);
     this.yaw += dy;
     this.anim.turn = G.damp(this.anim.turn, dy / Math.max(dt, 1e-3), 6, dt);
   } else this.anim.turn = G.damp(this.anim.turn, 0, 6, dt);
@@ -453,7 +480,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     this.anim.lookT = shy ? 0.8 + Math.random() * 1.2 : cur ? 1.2 + Math.random() * 2 : 2.5 + Math.random() * 3;
     this.anim.lookTo = (shy || cur) ? (Math.random() - 0.5) * 1.6 : (Math.random() - 0.5) * 0.5;
   }
-  this.anim.look = this.anim.lookTo || 0;
+  // в повороте смотрит туда, куда поворачивает
+  this.anim.look = (this.anim.lookTo || 0) * (1 - Math.min(1, Math.abs(this.anim.turn) * 0.3)) + G.clamp(this.anim.turn * 0.18, -0.6, 0.6);
   // действие и бездействие
   if (this.act) { this.act.t += dt / this.act.dur; if (this.act.t >= 1) this.act = null; }
   if (this.anim.land > 0) this.anim.land = Math.max(0, this.anim.land - dt * 3);
