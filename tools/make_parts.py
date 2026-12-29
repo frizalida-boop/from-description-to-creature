@@ -543,7 +543,11 @@ wings('gossamer', 'magic,sky', 'butterfly,beetle', lambda p: (flat('fore', [(0.0
 
 # ================================================================ LEGS (pivot at top, length 1 down; socket scales Y)
 def leg(pid, tags, bodies, build):
-    p = part('leg', pid, tags, '', bodies); build(p); return p
+    p = part('leg', pid, tags, '', bodies); build(p)
+    # every leg gets an ankle socket so a separate foot can replace its own
+    if not any(c.name.startswith('sock__foot') for c in p.children) and any(b in bodies for b in ('quadruped', 'biped', 'bird')):
+        sock(p, 'foot', (0, -0.98, 0.03))
+    return p
 
 leg('slender', 'agile,forest,predator', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.075), (0, -0.42, 0.05, 0.045), (0, -0.72, -0.06, 0.03), (0, -0.96, 0.02, 0.032)], 'primary', p),
                                                                    prim('paw', 'sphere', (0, -0.98, 0.05), (0.04, 0.025, 0.06), 'primary', p)))
@@ -665,30 +669,53 @@ wings('crystal', 'magic,stone', '', lambda p: [flat('facet', pts, 'secondary_mem
 
 # ---- arm wings: they grow along the arm (or front leg), which hangs down -y from the shoulder; feathers/skin trail back (-z).
 # When the arm is lifted sideways in flight the trailing surface becomes the wing; on the ground it tucks along the limb.
-def vfeather(name, by, phi, L, w, mat, p, x=0.0):
+def vfeather(name, by, phi, L, w, mat, p, x=0.0, bz=0.0, uv=True):
     """Feather in the limb plane (y, z): phi 0 points back, pi/2 points down along the limb."""
     dy, dz = -math.sin(phi), -math.cos(phi)
     ny, nz = -dz, dy
     prof = [(0.0, 0.35), (0.25, 1.0), (0.7, 0.95), (0.9, 0.7), (1.0, 0.15)]
-    side_a = [(by + dy * L * t + ny * w * s * 0.6, dz * L * t + nz * w * s * 0.6) for t, s in prof]
-    side_b = [(by + dy * L * t - ny * w * s, dz * L * t - nz * w * s) for t, s in reversed(prof[:-1])]
+    side_a = [(by + dy * L * t + ny * w * s * 0.6, bz + dz * L * t + nz * w * s * 0.6) for t, s in prof]
+    side_b = [(by + dy * L * t - ny * w * s, bz + dz * L * t - nz * w * s) for t, s in reversed(prof[:-1])]
     ob = flat(name, side_a + side_b, featmat(mat), p, thick=0.007, axis='yz', z=x)
-    feather_uv(ob, G(x, by, 0), G(0, dy, dz), G(0, ny, nz), L, w, prof)
+    feather_uv(ob, G(x, by, bz), G(0, dy, dz), G(0, ny, nz), L, w, prof)
+def vfeather2(name, by, phi, L, w, p, x=0.0, bz=0.0, tip=0.34):
+    """Two-tone feather: body colour at the base, the second colour on the tip (like a banded flight feather)."""
+    vfeather(name, by, phi, L, w, 'primary', p, x=x, bz=bz)
+    dy, dz = -math.sin(phi), -math.cos(phi)
+    k = 1.0 - tip
+    vfeather(name.replace('remex', 'rtip') + ('' if 'remex' in name else '_tip'), by + dy * L * k, phi, L * tip, w * 0.92, 'secondary', p, x=x - 0.004, bz=bz + dz * L * k)
 def armfeather(p):
-    for i in range(20):                      # flight feathers: short and backward at the shoulder, long and downward at the hand
-        u = i / 19
-        hand = max(0.0, (u - 0.55) / 0.45)    # eagle hand: long separate primaries, narrower so they show gaps like fingers
-        vfeather('remex', -0.04 - u * 0.86, 0.12 + u * 0.95 + 0.1 * hand, 0.34 + 0.3 * u + 0.22 * hand, 0.075 - 0.025 * hand, 'secondary', p, x=-0.012 - 0.0012 * i)
-    for row, (Lk, xo) in enumerate([(1.0, 0.004), (0.6, 0.01)]):   # two rows of coverts over the feather bases, body colour
+    # long layered flight feathers that trail far back: short at the shoulder, longest at the hand; dark with pale tips
+    for i in range(26):
+        u = i / 25
+        hand = max(0.0, (u - 0.6) / 0.4)
+        L = 0.55 + 0.55 * u + 0.25 * hand
+        vfeather2('remex', -0.04 - u * 0.88, 0.06 + u * 0.42 + 0.12 * hand, L, 0.08 - 0.02 * hand, p, x=-0.012 - 0.0012 * i)
+    # three rows of coverts over the bases, each row tipped too so the wing reads in bands
+    for row, (Lk, xo) in enumerate([(1.0, 0.004), (0.62, 0.01), (0.36, 0.016)]):
         for i in range(18):
             u = i / 17
-            vfeather('covert', -0.03 - u * 0.82, 0.2 + u * 0.8, (0.2 + 0.07 * u) * Lk, 0.06, 'primary', p, x=xo)
+            vfeather2('covert', -0.03 - u * 0.82, 0.14 + u * 0.45, (0.3 + 0.12 * u) * Lk, 0.065, p, x=xo, tip=0.3)
+    # spiky tufts at the elbow and wrist, pointing back and up
+    for (by, n) in [(-0.42, 3), (-0.86, 2)]:
+        for j in range(n):
+            vfeather2('tuft', by - 0.03 * j, -0.35 + 0.22 * j, 0.32 - 0.06 * j, 0.045, p, x=0.022, tip=0.4)
 def armweb(p):
-    edge = [(0, -0.92, 0.0), (0, -1.05, -0.12), (0, -0.92, -0.32), (0, -0.82, -0.5), (0, -0.62, -0.56), (0, -0.42, -0.62), (0, -0.2, -0.58), (0, 0.0, -0.46)]
-    panel('membrane', [(0, 0.0, 0.0), (0, -0.45, 0.01)] + edge, 'secondary_membrane', p, thick=0.008, side=True)
-    for q in [(0, -1.05, -0.12), (0, -0.92, -0.32), (0, -0.82, -0.5), (0, -0.62, -0.56)]:   # bat hand: four fingers from the wrist
-        chain('finger', [(0, -0.88, -0.02, 0.015), (0, (q[1] - 0.88) / 2 - 0.02, q[2] / 2, 0.01), (q[0], q[1], q[2], 0.004)], 'primary', p, levels=1)
-    prim('claw', 'cone', (0, -1.06, -0.13), (0.008, 0.03, 0.008), 'horn', p, rot=(2.4, 0, 0), seg=5)
+    # skin wing on the arm: four finger bones from the wrist, scalloped edge between the fingertips, a long trailing panel to the body
+    tips = [(0, -1.12, -0.18), (0, -1.02, -0.52), (0, -0.86, -0.86), (0, -0.62, -1.08)]
+    edge = []
+    for k, q in enumerate(tips):
+        edge.append(q)
+        nxt = tips[k + 1] if k + 1 < len(tips) else (0, -0.3, -0.98)
+        mid = ((q[1] + nxt[1]) / 2, (q[2] + nxt[2]) / 2)
+        wy, wz = -0.88, -0.05                       # scallop: the edge sags in toward the wrist between fingers
+        edge.append((0, mid[0] + (wy - mid[0]) * 0.18, mid[1] + (wz - mid[1]) * 0.18))
+    edge += [(0, -0.12, -0.78), (0, 0.0, -0.5)]
+    panel('membrane', [(0, 0.0, 0.0), (0, -0.45, 0.01), (0, -0.9, 0.0)] + edge, 'secondary_membrane', p, thick=0.008, side=True)
+    for q in tips:
+        chain('finger', [(0, -0.88, -0.02, 0.018), (0, (q[1] - 0.88) / 2 - 0.02, q[2] / 2, 0.012), (q[0], q[1], q[2], 0.005)], 'primary', p, levels=1)
+    chain('forearm', [(0, 0.0, 0.0, 0.03), (0, -0.88, -0.02, 0.022)], 'primary', p, levels=1)
+    prim('claw', 'cone', (0, -0.95, 0.05), (0.01, 0.04, 0.01), 'horn', p, rot=(2.4, 0, 0), seg=5)
 wings('armfeather', 'sky,agile', '', armfeather)
 wings('armweb', 'sky,predator', '', armweb)
 # ---- more heads (survey 2026-12-29)
@@ -743,6 +770,109 @@ leg('stilt', 'sky,water', 'bird', lambda p: (chain('leg', [(0, 0.05, 0, 0.035), 
                                                 [chain('toe', [(0, -0.98, 0.0, 0.01), (math.sin(a) * 0.14, -1.0, math.cos(a) * 0.14, 0.005)], 'horn', p, levels=1) for a in (-0.5, 0, 0.5, math.pi)]))
 leg('clawfoot', 'strong,predator', 'biped', lambda p: (chain('leg', [(0, 0.03, 0, 0.09), (0, -0.45, 0.06, 0.06), (0, -0.85, -0.04, 0.045), (0, -0.96, 0.03, 0.04)], 'primary', p),
                                                           [prim('claw', 'cone', (dx, -0.99, 0.13), (0.014, 0.04, 0.014), 'horn', p, rot=(math.pi / 2, 0, 0), seg=6) for dx in (-0.04, 0, 0.04)]))
+
+# ---- muscular legs with real joints (survey 2026-12-29): thigh and calf muscle, knee, hock, ankle; the foot is a separate part on the 'foot' socket
+def mleg(pid, tags, bodies, pts, extra=None, foot=(0, -0.98, 0.03)):
+    def b(p):
+        chain('leg', pts, 'primary', p)
+        if extra: extra(p)
+        sock(p, 'foot', foot)
+    return leg(pid, tags, bodies, b)
+mleg('bigcat', 'predator,agile,strong,stealth', 'quadruped,biped',
+     [(0, 0.06, 0, (0.13, 0.15)), (0, -0.1, 0.03, (0.125, 0.145)), (0, -0.3, 0.07, (0.085, 0.095)), (0, -0.4, 0.06, (0.07, 0.08)),
+      (0, -0.56, -0.01, (0.065, 0.075)), (0, -0.74, -0.06, 0.045), (0, -0.9, -0.02, 0.04), (0, -0.97, 0.02, 0.045)],
+     lambda p: prim('calf', 'sphere', (0, -0.5, 0.0), (0.055, 0.1, 0.06), 'primary', p, seg=10))
+mleg('canid', 'forest,agile,predator', 'quadruped',
+     [(0, 0.06, 0, (0.095, 0.115)), (0, -0.15, 0.03, (0.085, 0.1)), (0, -0.36, 0.06, 0.052), (0, -0.56, -0.02, (0.045, 0.05)),
+      (0, -0.74, -0.06, 0.032), (0, -0.92, -0.01, 0.03), (0, -0.97, 0.02, 0.033)])
+mleg('horse', 'prey,magic,strong', 'quadruped',
+     [(0, 0.06, 0, (0.12, 0.15)), (0, -0.16, 0.02, (0.115, 0.135)), (0, -0.38, 0.0, (0.07, 0.075)), (0, -0.46, -0.01, (0.06, 0.065)),
+      (0, -0.66, 0.0, 0.038), (0, -0.82, 0.01, 0.046), (0, -0.92, 0.03, 0.04)],
+     lambda p: chain('feathering', [(0, -0.8, -0.01, 0.05), (0, -0.92, 0.0, 0.065)], 'secondary', p, levels=1), foot=(0, -0.95, 0.04))
+def dragonleg_x(p):
+    for y in (-0.2, -0.4, -0.62):
+        prim('scute', 'sphere', (0, y, 0.09 + (0.04 if y > -0.5 else 0.0)), (0.07, 0.035, 0.03), 'dark', p, seg=8)
+    prim('spur', 'cone', (0, -0.62, -0.1), (0.02, 0.07, 0.02), 'horn', p, rot=(-1.9, 0, 0), seg=6)
+mleg('dragonleg', 'fire,strong,tough,predator', 'quadruped,biped',
+     [(0, 0.06, 0, (0.17, 0.19)), (0, -0.16, 0.05, (0.16, 0.17)), (0, -0.4, 0.09, (0.11, 0.115)), (0, -0.6, 0.0, (0.095, 0.1)),
+      (0, -0.78, -0.04, 0.08), (0, -0.93, 0.01, 0.08)], dragonleg_x, foot=(0, -0.97, 0.04))
+mleg('frog', 'water,agile,playful', 'quadruped',
+     [(0, 0.06, 0, (0.14, 0.15)), (0, -0.14, 0.1, (0.12, 0.13)), (0, -0.34, 0.2, 0.07), (0, -0.52, 0.12, 0.05),
+      (0, -0.72, -0.02, 0.045), (0, -0.9, -0.06, 0.035), (0, -0.96, -0.02, 0.035)], foot=(0, -0.98, 0.0))
+def raptor_x(p):
+    for k in range(7):  # feathered 'trousers' over the thigh, the scaly shin stays bare
+        a = k / 7 * math.tau
+        prim('fluff', 'sphere', (math.cos(a) * 0.06, -0.3 - 0.03 * (k % 2), math.sin(a) * 0.06), (0.05, 0.09, 0.05), 'secondary', p, seg=8)
+    chain('shin', [(0, -0.36, 0.03, 0.04), (0, -0.66, -0.04, 0.028), (0, -0.95, 0.0, 0.03)], 'horn', p, levels=1)
+mleg('raptorleg', 'sky,predator', 'bird,biped,quadruped', [(0, 0.06, 0, (0.11, 0.13)), (0, -0.18, 0.04, (0.1, 0.11)), (0, -0.34, 0.03, 0.06)], raptor_x)
+def insect_x(p):
+    for q in [(0.19, 0.34, 0.0), (0.37, -0.28, 0.02)]:
+        prim('joint', 'sphere', q, (0.034, 0.034, 0.034), 'dark', p, seg=10)
+    for t in (0.25, 0.5, 0.75):
+        x, y = 0.37 + (0.44 - 0.37) * t, -0.28 + (-0.95 + 0.28) * t
+        prim('spine', 'cone', (x - 0.02, y, 0.0), (0.006, 0.04, 0.006), 'horn', p, rot=(0, 0, 1.2), seg=5)
+def insectleg(p):
+    chain('leg', [(0, 0, 0, 0.045), (0.1, 0.22, 0.0, 0.042), (0.19, 0.34, 0.0, 0.032), (0.3, 0.05, 0.01, 0.03), (0.37, -0.28, 0.02, 0.026),
+                  (0.41, -0.62, 0.01, 0.018), (0.44, -0.95, 0.0, 0.012)], 'dark', p, levels=1)
+    insect_x(p); sock(p, 'foot', (0.44, -0.97, 0.0))
+leg('insectleg', 'tough,poison,forest', 'insect', insectleg)
+mleg('bear', 'strong,forest,tough', 'quadruped,biped',
+     [(0, 0.06, 0, (0.16, 0.18)), (0, -0.2, 0.02, (0.15, 0.16)), (0, -0.45, 0.04, (0.11, 0.12)), (0, -0.7, 0.0, (0.095, 0.1)), (0, -0.92, 0.02, 0.09)],
+     lambda p: chain('fur', [(0, -0.3, -0.06, 0.1), (0, -0.55, -0.05, 0.09)], 'primary', p, levels=1), foot=(0, -0.97, 0.04))
+
+# ---- feet (slot 'feet'): pivot at the ankle, toes point +z, sole at about y -0.03; claws are named 'claw' so their length can be changed
+def foot(pid, tags, build):
+    p = part('feet', pid, tags, ''); build(p); return p
+def claws(p, xs, z, y, L=0.045, r=0.012, tilt=1.9):
+    for dx in xs: prim('claw', 'cone', (dx, y, z), (r, L, r), 'horn', p, rot=(tilt, 0, 0), seg=6)
+foot('paws', 'forest,agile,predator', lambda p: (prim('pad', 'sphere', (0, -0.01, 0.04), (0.065, 0.032, 0.075), 'primary', p, seg=12),
+    [prim('toe', 'sphere', (dx, -0.012, 0.1 - abs(dx) * 0.5), (0.024, 0.024, 0.03), 'primary', p, seg=10) for dx in (-0.045, -0.016, 0.016, 0.045)],
+    [prim('bean', 'sphere', (dx, -0.038, 0.1 - abs(dx) * 0.5), (0.016, 0.006, 0.018), 'dark', p, seg=8) for dx in (-0.045, -0.016, 0.016, 0.045)],
+    claws(p, (-0.045, -0.016, 0.016, 0.045), 0.13, -0.02, L=0.03, r=0.008)))
+def talon(p):
+    for a in (-0.45, 0.0, 0.45, math.pi):
+        L = 0.07 if a == math.pi else 0.12
+        e = (math.sin(a) * L, -0.03, math.cos(a) * L)
+        chain('toe', [(0, -0.01, 0, 0.022), (e[0] * 0.6, -0.025, e[2] * 0.6, 0.017), (e[0], e[1], e[2], 0.013)], 'horn', p, levels=1)
+        prim('claw', 'cone', (e[0] * 1.15, -0.045, e[2] * 1.15), (0.01, 0.04, 0.01), 'dark', p, rot=(2.2 if a != math.pi else -2.2, 0, -math.sin(a) * 0.8), seg=6)
+foot('talons', 'sky,predator', talon)
+foot('hooves', 'prey,magic', lambda p: (prim('hoof', 'cyl', (0, -0.015, 0.02), (0.05, 0.035, 0.058), 'dark', p, seg=14),
+    prim('coronet', 'sphere', (0, 0.025, 0.015), (0.052, 0.02, 0.058), 'primary', p, seg=12)))
+def pad(p):
+    for a in (-0.7, -0.25, 0.25, 0.7):
+        e = (math.sin(a) * 0.15, -0.03, math.cos(a) * 0.15)
+        chain('toe', [(0, -0.02, 0, 0.018), (e[0], e[1], e[2], 0.011)], 'primary', p, levels=1)
+        prim('tip', 'sphere', e, (0.02, 0.012, 0.02), 'secondary', p, seg=8)
+    flat('web', [(0, 0)] + [(math.sin(a) * 0.14, math.cos(a) * 0.14) for a in (-0.7, -0.48, -0.25, 0.0, 0.25, 0.48, 0.7)], 'secondary_membrane', p, axis='xz', y=-0.035, thick=0.005)
+foot('pads', 'water,playful', pad)
+def dragonfoot(p):
+    prim('sole', 'sphere', (0, -0.01, 0.03), (0.09, 0.04, 0.09), 'primary', p, seg=12)
+    for dx in (-0.06, -0.02, 0.02, 0.06):
+        z = 0.12 - abs(dx) * 0.6
+        chain('toe', [(dx * 0.7, -0.01, 0.04, 0.035), (dx, -0.025, z, 0.027)], 'primary', p, levels=1)
+        prim('claw', 'cone', (dx, -0.03, z + 0.05), (0.016, 0.06, 0.016), 'horn', p, rot=(1.95, 0, 0), seg=6)
+    prim('claw', 'cone', (0, 0.0, -0.08), (0.014, 0.045, 0.014), 'horn', p, rot=(-1.9, 0, 0), seg=6)   # dewclaw at the back
+foot('dragonclaw', 'fire,strong,tough', dragonfoot)
+foot('hook', 'poison,tough', lambda p: (chain('tarsus', [(0, 0, 0, 0.012), (0.02, -0.04, 0.03, 0.009), (0.03, -0.06, 0.06, 0.006)], 'dark', p, levels=1),
+    prim('claw', 'cone', (0.035, -0.07, 0.075), (0.006, 0.025, 0.006), 'horn', p, rot=(2.3, 0, 0), seg=5)))
+
+# ---- feathered tail: long tail with pairs of two-tone feathers along it and a fan at the tip
+def plumed(p):
+    pts = [(0, 0, 0, 0.09), (0, -0.04, -0.35, 0.06), (0, -0.07, -0.75, 0.035), (0, -0.08, -1.15, 0.012)]
+    chain('tail', pts, 'primary', p)
+    for i in range(7):
+        t = (i + 1) / 8
+        z, y = -1.15 * t, -0.08 * t
+        L = 0.22 + 0.16 * t
+        for s in (-1, 1):
+            a = s * (0.9 - 0.45 * t)
+            feather('plume', (s * 0.02, z), a, L, 0.04, 'primary', p, y + 0.01)
+            dx, dz = math.sin(a), -math.cos(a)
+            feather('plume_tip', (s * 0.02 + dx * L * 0.64, z + dz * L * 0.64), a, L * 0.36, 0.037, 'secondary', p, y + 0.013)
+    for a in (-0.35, -0.12, 0.12, 0.35):
+        feather('fan', (0, -1.12), a, 0.4, 0.05, 'primary', p, -0.075)
+        feather('fan_tip', (math.sin(a) * 0.26, -1.12 - math.cos(a) * 0.26), a, 0.14, 0.046, 'secondary', p, -0.072)
+tail('plumed', 'sky,magic,proud,night', 'dragon,phoenix', 'quadruped,bird,biped', plumed)
 
 # manes at the neck socket (ring around the neck)
 def mane(pid, tags, build):

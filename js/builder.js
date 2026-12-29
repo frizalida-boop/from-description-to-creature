@@ -28,6 +28,8 @@ G.PART_NAMES = {
   bee: 'пчелиные', moth: 'мотылька', fly: 'мушиные', lacewing: 'златоглазки', crystal: 'кристальные',
   leonine: 'львиная', basilisk: 'василиск', griffin: 'грифон', kirin: 'цилинь', frilled: 'с воротником', crested: 'с гребнем', horncrown: 'корона рогов', multieye: 'многоглазая',
   // ноги, руки
+  bigcat: 'большой кошки', canid: 'волчьи', horse: 'конские', dragonleg: 'тяжёлые драконьи', frog: 'лягушачьи', raptorleg: 'хищной птицы', insectleg: 'насекомого', bear: 'медвежьи',
+  paws: 'лапы с подушечками', talons: 'когти-хваталки', hooves: 'копыта', pads: 'перепончатые пальцы', dragonclaw: 'драконьи когти', hook: 'крючок насекомого', plumed: 'с перьями',
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
 };
 G.BODY_NAMES = { quadruped: 'четвероногое', bird: 'птица', serpent: 'змея', fish: 'рыба', insect: 'насекомое', biped: 'двуногое' };
@@ -35,11 +37,11 @@ G.SKIN_NAMES = { fur: 'мех', feathers: 'перья', scales: 'чешуя', sh
 
 G.Builder = {
   SLOTS: [
-    ['head', 'Голова'], ['leg', 'Ноги'], ['arm', 'Руки'], ['fin', 'Плавники'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['mane', 'Грива'], ['fangs', 'Клыки'], ['back', 'На спине'],
+    ['head', 'Голова'], ['leg', 'Ноги'], ['feet', 'Ступни'], ['arm', 'Руки'], ['fin', 'Плавники'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['mane', 'Грива'], ['fangs', 'Клыки'], ['back', 'На спине'],
   ],
   // место (вперёд/назад, вверх/вниз) и размер для частей
   PLACE: [['head', 'Голова'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['mane', 'Грива'], ['fangs', 'Клыки'], ['back', 'На спине'], ['legs', 'Ноги']],
-  OPTIONAL: { tail: 1, wings: 1, horns: 1, ears: 1, arm: 1, fin: 1, mane: 1, fangs: 1, back: 1 },
+  OPTIONAL: { feet: 1, tail: 1, wings: 1, horns: 1, ears: 1, arm: 1, fin: 1, mane: 1, fangs: 1, back: 1 },
 
   init(ui) {
     if (this.ready) return true;
@@ -61,8 +63,9 @@ G.Builder = {
     h += '<label>Глаза<input id="b-eyes" type="range" min="0.6" max="2" step="0.05" value="1" title="меньше / больше"></label>';
     h += '</div><h4>Где части тела</h4><div class="build-place"><div class="pl-row note"><span></span><span>назад ↔ вперёд</span><span>вниз ↔ вверх</span><span>размер</span></div>';
     for (const [k, name] of this.PLACE) {
-      h += '<div class="pl-row" data-k="' + k + '"><span>' + name + '</span>' + (k === 'legs' ? '<span></span><span></span>' : '');
-      if (k !== 'legs') h += '<input type="range" data-a="z" min="-0.5" max="0.5" step="0.02" value="0" title="вперёд / назад"><input type="range" data-a="y" min="-0.4" max="0.4" step="0.02" value="0" title="вверх / вниз">';
+      h += '<div class="pl-row" data-k="' + k + '"><span>' + name + '</span>';
+      if (k === 'legs') { h += '<input type="range" data-a="t" min="0.6" max="1.8" step="0.05" value="1" title="толщина ног"><input type="range" data-a="l" min="0.6" max="1.6" step="0.05" value="1" title="длина ног"><input type="range" data-a="c" min="0.4" max="2.5" step="0.05" value="1" title="длина когтей"></div>'; h += '<div class="pl-row note"><span></span><span>толщина</span><span>длина</span><span>когти</span></div>'; continue; }
+      h += '<input type="range" data-a="z" min="-0.5" max="0.5" step="0.02" value="0" title="вперёд / назад"><input type="range" data-a="y" min="-0.4" max="0.4" step="0.02" value="0" title="вверх / вниз">';
       h += '<input type="range" data-a="s" min="0.5" max="' + (k === 'wings' ? 2.2 : 1.8) + '" step="0.05" value="1" title="размер"></div>';
     }
     h += '</div><div class="note">Ниже опиши характер и способности — например, «смелый, дышит огнём».</div>';
@@ -82,7 +85,7 @@ G.Builder = {
     for (const [slot] of this.SLOTS) {
       const s = document.getElementById('b-' + slot), old = s.value;
       const list = (A.bySlot[slot] || []).filter(x => !x.bodies.length || x.bodies.indexOf(body) >= 0);
-      const none = this.OPTIONAL[slot] ? '<option value="">нет</option>' : '';
+      const none = this.OPTIONAL[slot] ? '<option value="">' + (slot === 'feet' ? 'как у этих ног' : 'нет') + '</option>' : '';
       s.innerHTML = none + list.map(x => '<option value="' + x.id + '">' + (G.PART_NAMES[x.id] || x.id) + '</option>').join('');
       if ([...s.options].some(o => o.value === old)) s.value = old;
       else s.value = this.OPTIONAL[slot] && slot !== 'tail' && !(slot === 'arm' && body === 'biped') && !(slot === 'fin' && body === 'fish') ? '' : (list[0] ? list[0].id : '');
@@ -145,10 +148,13 @@ G.applyCustomPlace = function (p, rig, parts) {
   parts.ears.forEach(e => mv(e, C.ears));
   (parts.mane || []).forEach(o => mv(o, C.mane)); (parts.back || []).forEach(o => mv(o, C.back)); (parts.fangs || []).forEach(o => mv(o, C.fangs));
   const L = C.legs;
-  if (L && L.s && L.s !== 1 && parts.legs.length) {
-    // длинные ноги поднимают тело, короткие опускают
-    let y = 0; parts.legs.forEach(l => { y += l.parent.position.y; l.scale.multiplyScalar(L.s); });
-    y /= parts.legs.length;
-    rig.bodyG.position.y += y * (L.s - 1);
+  if (L && parts.legs.length) {
+    // толщина — вширь, длина — вниз; длинные ноги поднимают тело, короткие опускают
+    const len = (L.l || 1) * (L.s || 1), th = (L.t || 1) * (L.s || 1);
+    if (len !== 1 || th !== 1) {
+      let y = 0; parts.legs.forEach(l => { y += l.parent.position.y; l.scale.x *= th; l.scale.z *= th; l.scale.y *= len; });
+      y /= parts.legs.length;
+      rig.bodyG.position.y += y * (len - 1);
+    }
   }
 };

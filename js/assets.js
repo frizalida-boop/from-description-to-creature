@@ -381,7 +381,16 @@ G.buildModelFromParts = function (p) {
   const leg = get('leg', sel.leg), arm = get('arm', sel.arm), fin = get('fin', sel.fin);
   Object.keys(bs).filter(k => /^leg_\d+$/.test(k)).sort().forEach((k) => {
     if (!leg) return;
-    const piv = at(body, bs[k]); piv.add(cloneOf(leg));
+    const piv = at(body, bs[k]), lg = cloneOf(leg); piv.add(lg);
+    // ступня: выбранная в конструкторе или своя для этого типа ног; у старых ног прячем их собственную
+    const fid = sel.feet || G.LEG_FOOT[sel.leg], feet = fid && get('feet', fid), fs = feet && socks(lg).foot;
+    if (fs) {
+      if (sel.feet && !G.LEG_FOOT[sel.leg]) lg.traverse(o => { if (o.isMesh && /^(paw|hoof|foot|claw|toe|talon|web)/.test(o.name)) o.visible = false; });
+      const fj = at(lg, fs), ft = cloneOf(feet); fj.add(ft);
+      const S = bs[k].scale; fj.parent.scale.y *= S.x / Math.max(0.01, S.y); // ступня не растягивается вместе с длиной ноги
+      const ck = p.custom && p.custom.legs && p.custom.legs.c;
+      if (ck && ck !== 1) ft.traverse(o => { if (o.isMesh && /^claw/.test(o.name)) o.scale.multiplyScalar(ck); });
+    }
     const n = +k.split('_')[1];
     if (p.body === 'insect') rig.legs.push({ pivot: piv, phase: ((n % 2) ^ (Math.floor(n / 2) % 2)) ? Math.PI : 0, insect: true });
     else if (p.body === 'fish') rig.legs.push({ pivot: piv, phase: n, tentacle: true });
@@ -616,6 +625,8 @@ G.INSECT_WINGS = { gossamer: 1, dragonfly: 1, butterfly: 1, bee: 1, moth: 1, bee
 G._wingSkinCache = {};
 // Крылья на руках: тип взмаха для звуков.
 G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
+// Новые ноги без своей ступни: какая ступня у них по умолчанию.
+G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
 G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };
 G.updateArmFlank = function (w) {
@@ -945,7 +956,7 @@ G.animBoltWing = function (w, s, t, dt, body) {
     limb.rotation.x *= 1 - out; limb.rotation.y = limb.rotation.y * (1 - out) + sd * 0.12 * out;
     // на земле крыло приоткрыто и чуть раскрывается с каждым шагом
     const stepOpen = Math.min(1, Math.abs(limb.rotation.x) * 1.6) * st.fo;
-    w.scale.set(1, 1 - 0.2 * st.fo, 1 - 0.45 * st.fo + 0.3 * stepOpen);
+    w.scale.set(1, 1 - 0.5 * st.fo, 1 - 0.08 * st.fo + 0.15 * stepOpen); // сложено: прижато вверх к боку, длинные перья тянутся назад вдоль тела
     w.rotation.x = 0;
     G.updateArmFlank(w);
     return;
