@@ -326,7 +326,8 @@ G.buildModelFromParts = function (p) {
   if (wings && G.ARM_WINGS[sel.wings]) {
     // крылья на руках: растут вдоль рук (или передних лап) и двигаются вместе с ними
     const limbs = rig.arms.length ? rig.arms.map(a => a.pivot) : rig.legs.filter(l => !l.insect && !l.tentacle).map(l => l.pivot).sort((a, b) => b.parent.position.z - a.parent.position.z).slice(0, 2);
-    limbs.forEach(limb => { const g = new THREE.Group(); g.add(cloneOf(wings)); limb.add(g); g.userData.side = limb.parent.position.x < 0 ? -1 : 1; g.userData.arm = G.ARM_WINGS[sel.wings]; g.userData.wid = sel.wings; g.userData.sizeK = p.size; rig.wings.push(g); });
+    const zs = rig.legs.map(l => l.pivot.parent.position.z), flankLen = zs.length > 1 ? Math.max(0.4, Math.max(...zs) - Math.min(...zs)) * 0.8 : 0.6;
+    limbs.forEach(limb => { const g = new THREE.Group(); g.add(cloneOf(wings)); limb.add(g); g.userData.flankLen = flankLen; g.userData.side = limb.parent.position.x < 0 ? -1 : 1; g.userData.arm = G.ARM_WINGS[sel.wings]; g.userData.wid = sel.wings; g.userData.sizeK = p.size; rig.wings.push(g); });
   } else if (wings && bs.wings) {
     [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; piv.userData.sizeK = p.size; piv.userData.wid = sel.wings; G.skinBoltWing(piv, sel.wings); rig.wings.push(piv); });
   }
@@ -539,6 +540,55 @@ G.INSECT_WINGS = { gossamer: 1, dragonfly: 1, butterfly: 1, bee: 1, moth: 1, bee
 G._wingSkinCache = {};
 // Крылья на руках: тип взмаха для звуков.
 G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
+// Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
+G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };
+G.updateArmFlank = function (w) {
+  const limb = w.parent, root = limb && limb.parent && limb.parent.parent; if (!root) return;
+  const bird = w.userData.arm === 'bird', E = G.ARM_FLANK_EDGE[w.userData.arm], K = E.length, R = 3;
+  let m = w.userData.flank;
+  if (!m) {
+    let mat = null; w.traverse(o => { if (o.isMesh && !mat && (w.userData.arm === 'membrane' ? /membrane/.test(o.name) : /remex/.test(o.name))) mat = o.material; });
+    if (!mat) w.traverse(o => { if (o.isMesh && !mat) mat = o.material; });
+    mat = mat.clone(); mat.side = THREE.DoubleSide;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(K * R * 3), 3));
+    const idx = []; for (let r = 0; r < R - 1; r++) for (let k = 0; k < K - 1; k++) { const a = r * K + k, b = a + 1, c = a + K, d = c + 1; idx.push(a, c, b, b, c, d); }
+    geo.setIndex(idx); m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.castShadow = true; m.name = 'arm_flank';
+    root.add(m); w.userData.flank = m;
+    if (bird) { // третьестепенные маховые перья закрывают край складки
+      const fg = new THREE.BufferGeometry(), pr = [[0, 0.3], [0.3, 1], [0.75, 0.85], [1, 0]], vs = [];
+      for (let i = 0; i < pr.length - 1; i++) { const [a, wa] = pr[i], [b, wb] = pr[i + 1]; vs.push(-wa / 2, 0, a, wa / 2, 0, a, wb / 2, 0, b, -wa / 2, 0, a, wb / 2, 0, b, -wb / 2, 0, b); }
+      fg.setAttribute('position', new THREE.Float32BufferAttribute(vs, 3)); fg.computeVertexNormals();
+      w.userData.tert = []; for (let j = 0; j < 7; j++) { const fm = new THREE.Mesh(fg, mat); fm.matrixAutoUpdate = false; fm.frustumCulled = false; fm.castShadow = true; root.add(fm); w.userData.tert.push(fm); }
+    }
+    const S = limb.parent.position, L = w.userData.flankLen || 0.6;
+    w.userData.flankB = E.map((e, k) => new THREE.Vector3(S.x * (1 - 0.12 * k / (K - 1)), S.y + 0.06 - 0.03 * k / (K - 1), S.z - 0.04 - L * k / (K - 1)));
+  }
+  limb.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4().multiplyMatrices(inv, w.matrixWorld);
+  const P = m.geometry.attributes.position, B = w.userData.flankB, v = new THREE.Vector3(), q = new THREE.Vector3();
+  for (let k = 0; k < K; k++) {
+    v.set(E[k][0], E[k][1], E[k][2]).applyMatrix4(M);
+    const d = v.distanceTo(B[k]);
+    for (let r = 0; r < R; r++) {
+      const u = r / (R - 1); q.copy(v).lerp(B[k], u); q.y -= 0.12 * d * u * (1 - u);
+      P.setXYZ(r * K + k, q.x, q.y, q.z);
+    }
+  }
+  P.needsUpdate = true; m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
+  const T = w.userData.tert;
+  if (T) {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), dir = new THREE.Vector3(), lat = new THREE.Vector3(), nrm = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3();
+    const col = (k, u, out) => out.set(P.getX(k), P.getY(k), P.getZ(k)).lerp(B[k], u);
+    X.set(P.getX(K - 1), P.getY(K - 1), P.getZ(K - 1)); lat.copy(X).sub(B[K - 1]); const span = lat.length(); lat.normalize();
+    T.forEach((fm, j) => {
+      const u = 0.05 + 0.9 * j / (T.length - 1);
+      col(K - 2, u, a); col(K - 1, u, b); dir.copy(b).sub(a); const L = dir.length() * 1.7 + 0.08; dir.normalize();
+      nrm.crossVectors(dir, lat).normalize(); Y.crossVectors(nrm, dir);
+      const wd = Math.max(0.07, span / T.length * 1.6);
+      fm.matrix.makeBasis(Y.multiplyScalar(wd), nrm, dir.multiplyScalar(L)).setPosition(a.x, a.y + 0.004 * j, a.z);
+    });
+  }
+};
 // Превращает жёсткую деталь крыла в крыло со скелетом: кости root → плечо → локоть → кисть → (передние и задние пальцы).
 G.skinBoltWing = function (piv, id) {
   const J = G.WING_JOINTS[id], w = piv.children[0];
@@ -792,8 +842,11 @@ G.animBoltWing = function (w, s, t, dt, body) {
     else if (s.wingStretch) flap = Math.sin(t * 2) * 0.2;
     limb.rotation.z = limb.rotation.z * (1 - out) + sd * (1.35 + flap) * out;
     limb.rotation.x *= 1 - out; limb.rotation.y = limb.rotation.y * (1 - out) + sd * 0.12 * out;
-    w.scale.set(1, 1 - 0.3 * st.fo, 1 - 0.62 * st.fo);
-    w.rotation.x = 0.3 * st.fo;
+    // на земле крыло приоткрыто и чуть раскрывается с каждым шагом
+    const stepOpen = Math.min(1, Math.abs(limb.rotation.x) * 1.6) * st.fo;
+    w.scale.set(1, 1 - 0.2 * st.fo, 1 - 0.45 * st.fo + 0.3 * stepOpen);
+    w.rotation.x = 0;
+    G.updateArmFlank(w);
     return;
   }
   if (w.userData.wid === 'glider') {

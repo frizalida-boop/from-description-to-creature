@@ -645,15 +645,16 @@ def vfeather(name, by, phi, L, w, mat, p, x=0.0):
 def armfeather(p):
     for i in range(11):                      # flight feathers: short and backward at the shoulder, long and downward at the hand
         u = i / 10
-        vfeather('remex', -0.04 - u * 0.86, 0.12 + u * 0.95, 0.32 + 0.28 * u, 0.055, 'secondary', p, x=-0.012 - 0.002 * i)
+        hand = max(0.0, (u - 0.55) / 0.45)    # eagle hand: long separate primaries, narrower so they show gaps like fingers
+        vfeather('remex', -0.04 - u * 0.86, 0.12 + u * 0.95 + 0.1 * hand, 0.34 + 0.3 * u + 0.22 * hand, 0.056 - 0.02 * hand, 'secondary', p, x=-0.012 - 0.002 * i)
     for i in range(10):                      # coverts over the feather bases, body colour
         u = i / 9
         vfeather('covert', -0.03 - u * 0.8, 0.2 + u * 0.8, 0.16 + 0.06 * u, 0.045, 'primary', p, x=0.004)
 def armweb(p):
     edge = [(0, -0.92, 0.0), (0, -1.05, -0.12), (0, -0.92, -0.32), (0, -0.82, -0.5), (0, -0.62, -0.56), (0, -0.42, -0.62), (0, -0.2, -0.58), (0, 0.0, -0.46)]
     panel('membrane', [(0, 0.0, 0.0), (0, -0.45, 0.01)] + edge, 'secondary_membrane', p, thick=0.008, side=True)
-    for q in [(0, -0.82, -0.5), (0, -0.42, -0.62)]:
-        chain('spine', [(0, -0.9, -0.02, 0.016), ((q[1] - 0.9) / 2 * 0 + 0, (q[1] - 0.9) / 2, q[2] / 2, 0.011), (q[0], q[1], q[2], 0.004)], 'primary', p, levels=1)
+    for q in [(0, -1.05, -0.12), (0, -0.92, -0.32), (0, -0.82, -0.5), (0, -0.62, -0.56)]:   # bat hand: four fingers from the wrist
+        chain('finger', [(0, -0.88, -0.02, 0.015), (0, (q[1] - 0.88) / 2 - 0.02, q[2] / 2, 0.01), (q[0], q[1], q[2], 0.004)], 'primary', p, levels=1)
     prim('claw', 'cone', (0, -1.06, -0.13), (0.008, 0.03, 0.008), 'horn', p, rot=(2.4, 0, 0), seg=5)
 wings('armfeather', 'sky,agile', '', armfeather)
 wings('armweb', 'sky,predator', '', armweb)
