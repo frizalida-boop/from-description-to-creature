@@ -122,7 +122,7 @@ G.AI = {
   loadCache() { try { return JSON.parse(localStorage.getItem(this.cacheKey) || '{}'); } catch (e) { return {}; } },
   saveCache(c) { try { localStorage.setItem(this.cacheKey, JSON.stringify(c)); } catch (e) { /* место кончилось */ } },
 
-  schema() {
+  schema(image) {
     const axisProps = {}; G.AXES.forEach(a => { axisProps[a] = { type: 'number' }; });
     const statProps = {}; G.STATS.forEach(s => { statProps[s] = { type: 'integer' }; });
     const sc = {
@@ -141,8 +141,15 @@ G.AI = {
         decor: { type: 'array', items: { type: 'string' } },
         name: { type: 'string' },
         overpowered: { type: 'boolean' },
+        diet: { type: 'string', enum: Object.keys(G.DIETS) },
+        pattern: { type: 'string', enum: Object.keys(G.PATTERNS) },
       },
     };
+    sc.required.push('diet', 'pattern');
+    if (image) {
+      sc.properties.primary_color = { type: 'string' }; sc.properties.secondary_color = { type: 'string' }; sc.properties.pattern_color = { type: 'string' };
+      sc.required.push('primary_color', 'secondary_color', 'pattern_color');
+    }
     // Детали из Blender: Claude выбирает конкретные модели по смыслу описания.
     if (G.Assets && G.Assets.ready) {
       const pp = {}, req = [];
@@ -161,15 +168,16 @@ G.AI = {
       'abilities: способности из библиотеки, которые прямо следуют из описания, по важности, от 0 до 5 штук. Не выдумывай лишних. ' +
       'colors и materials — только то, что сказано или явно подразумевается видом. ' +
       'decor: слова описания, которые не стали механикой (оформление), в именительном падеже. ' +
-      'name: короткое милое имя на русском. overpowered: true, если просят всемогущество или неуязвимость.' +
-      (image ? ' Приложен рисунок игрока — это и есть существо (вид сбоку): определи вид, цвета и способности по рисунку и по описанию, если оно есть.' : '') +
+      'name: короткое милое имя на русском. overpowered: true, если просят всемогущество или неуязвимость. ' +
+      'diet: чем питается (по виду и описанию). pattern: узор на шкуре (none, если не сказано и не видно). ' +
+      (image ? ' Приложена картинка существа (рисунок или фото) — это и есть существо: определи по ней вид (ближайшая цельная модель npc), материал шкуры, узор и способности; primary_color, secondary_color и pattern_color — точные цвета с картинки в виде #rrggbb (основной цвет тела, второй цвет, цвет узора).' : '') +
       (G.Assets && (G.Assets.ready || G.Assets.npcReady) ? ' parts: npc — цельная модель существа (главное: выбери вид, ближе всего к описанию); остальные слоты — запасные детали и рога/крылья. для каждого слота выбери деталь 3D-модели, которая лучше всего подходит описанию (по тегам и видам). Каталог: ' + JSON.stringify(G.Assets.catalog()) : '');
     const body = {
       model: settings.aiModel || 'claude-opus-5-5',
       max_tokens: 2000,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: this.schema() } },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: this.schema(!!image) } },
       system: sys,
-      messages: [{ role: 'user', content: image ? [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: image.split(',')[1] } }, { type: 'text', text: 'Рисунок существа. Описание: ' + text }] : 'Описание: ' + text }],
+      messages: [{ role: 'user', content: image ? [{ type: 'image', source: { type: 'base64', media_type: (/^data:(image\/[a-z]+);/.exec(image) || [0, 'image/png'])[1], data: image.split(',')[1] } }, { type: 'text', text: 'Картинка существа. Описание: ' + text }] : 'Описание: ' + text }],
     };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), image ? 20000 : 9000);
@@ -212,7 +220,11 @@ G.AI = {
       name: typeof j.name === 'string' ? j.name.slice(0, 16) : null,
       source: 'claude',
       parts3d: j.parts || null,
+      diet: G.DIETS[j.diet] ? j.diet : null,
+      pattern: G.PATTERNS[j.pattern] ? j.pattern : null,
     };
+    const hex = (s) => /^#?[0-9a-fA-F]{6}$/.test(String(s || '').trim()) ? parseInt(String(s).trim().replace('#', ''), 16) : null;
+    if (j.primary_color) intent.hex = { primary: hex(j.primary_color), secondary: hex(j.secondary_color), pattern: hex(j.pattern_color) };
     G.AXES.forEach(a => { intent.axes[a] = G.clamp(Number(j.traits && j.traits[a]) || 0, -1, 1); });
     G.STATS.forEach(s => { intent.statWishes[s] = G.clamp(Math.round(Number(j.stat_wishes && j.stat_wishes[s]) || 0), -2, 6); });
     return intent;
@@ -277,8 +289,9 @@ G.buildPassport = function (intent, text, seed) {
   const rainbow = colorNames.indexOf('радужный') >= 0;
   const solid = colorNames.filter(n => n !== 'радужный').map(G.colorHex);
   const shift = (hex, k) => { const c = new THREE.Color(hex); const hsl = {}; c.getHSL(hsl); c.setHSL((hsl.h + k * 0.08 + 1) % 1, hsl.s, G.clamp(hsl.l + k * 0.12, 0.08, 0.92)); return c.getHex(); };
-  const primary = solid[0] != null ? solid[0] : shift(sp.color, r.range(-0.4, 0.4));
-  const secondary = solid[1] != null ? solid[1] : shift(primary, r.chance(0.5) ? 0.9 : -0.9);
+  const H = intent.hex || {};
+  const primary = H.primary != null ? H.primary : solid[0] != null ? solid[0] : shift(sp.color, r.range(-0.4, 0.4));
+  const secondary = H.secondary != null ? H.secondary : solid[1] != null ? solid[1] : shift(primary, r.chance(0.5) ? 0.9 : -0.9);
 
   const mats = intent.materials.slice();
   const defaultMat = sp.material || (['bird', 'fish', 'insect', 'serpent'].indexOf(sp.body) >= 0 ? (sp.body === 'bird' ? 'feathers' : (sp.body === 'insect' ? 'shell' : 'scales')) : 'fur');
@@ -380,8 +393,13 @@ G.buildPassport = function (intent, text, seed) {
     }
   }
 
+  // Узор и питание
+  let patType = intent.pattern || G.patternFromText(text) || (parts.decor.indexOf('spots') >= 0 ? 'spots' : parts.decor.indexOf('stripes') >= 0 ? 'stripes' : parts.pattern) || 'none';
+  const pattern = { type: patType, color: H.pattern != null ? H.pattern : patType === 'gradient' ? secondary : new THREE.Color(primary).multiplyScalar(0.4).getHex(), scale: 1 };
+  const diet = intent.diet || G.dietFromText(text) || G.SPECIES_DIET[sp.id] || 'omnivore';
+
   const out = {
-    v: 1, text, seed, name,
+    v: 1, text, seed, name, diet, pattern,
     species: sp.id, speciesName: sp.name, speciesGuessed, body: sp.body, size,
     colors: { primary, secondary, rainbow }, colorNames,
     materials: mats, skin, glow, element, parts, pose,
@@ -404,6 +422,8 @@ G.describePassport = function (p) {
   const mats = [MATN[p.skin] || p.skin].concat(p.materials.filter(m => m !== p.skin).map(m => MATN[m] || m));
   if (p.glow && mats.indexOf('свечение') < 0) mats.push('свечение');
   look.push('Материалы: ' + mats.join(', '));
+  if (p.pattern && p.pattern.type && p.pattern.type !== 'none') look.push('Узор: ' + G.PATTERNS[p.pattern.type]);
+  if (p.diet) { const D = G.DIETS[p.diet]; look.push('Питание: ' + D.icon + ' ' + D.name.toLowerCase() + ' — ' + D.desc); }
   const parts = [];
   const EARS = { pointy: 'острые уши', round: 'круглые ушки', long: 'длинные уши', floppy: 'висячие уши', tufts: 'пёрышки-ушки' };
   const TAIL = { bushy: 'пушистый хвост', thin: 'тонкий хвост', long: 'длинный хвост', puff: 'хвостик-помпон', stub: 'короткий хвост' };

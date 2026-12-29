@@ -50,6 +50,7 @@ G.Creature = function (game, passport, opts) {
   }
   this.hp = this.maxHp();
   this.en = this.maxEn();
+  G.Survival.initNeeds(this, opts.needs);
   this.place();
 };
 
@@ -59,7 +60,8 @@ C.stat = function (s) { return this.p.stats[s] + this.alloc[s]; };
 C.maxHp = function () { return Math.round(60 + this.stat('health') * 14); };
 C.maxEn = function () { return Math.round(50 + this.stat('energy') * 10); };
 C.speed = function () { return 3.0 + this.stat('speed') * 0.48 + (this.p.size > 1.2 ? 0.4 : 0); };
-C.atk = function () { return 4 + this.stat('attack') * 2.2; };
+C.atk = function () { return (4 + this.stat('attack') * 2.2) * (this.hunger < 20 || this.thirst < 20 ? 0.8 : 1); };
+C.maxSt = function () { return Math.round(60 + this.stat('speed') * 5 + this.stat('energy') * 3 + (this.p.body === 'bird' ? 15 : 0) + (this.p.body === 'fish' ? 20 : 0)); };
 C.defMult = function () { return 1 - Math.min(0.6, this.stat('defense') * 0.045); };
 C.hasLight = function () { return this.p.glow || this.buff.aura > 0 || this.p.element === 'fire'; };
 C.forward = function () { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); };
@@ -81,6 +83,8 @@ C.enemies = function () {
   const list = [];
   if (!game.player.dead) list.push(game.player);
   game.wilds.forEach(w => { if (w.wild.isFriend && !w.dead) list.push(w); });
+  const t = this.wild.target;
+  if (t && t.wild && !t.dead && !t.wild.isFriend && t !== this && (this.wild.state === 'attack' || this.wild.state === 'hunt')) list.push(t);
   return list;
 };
 
@@ -92,6 +96,7 @@ C.damage = function (amount, from, opt) {
   dmg = Math.max(1, Math.round(dmg));
   this.hp -= dmg;
   this.flashT = 0.12;
+  this.lastHurtT = this.game.time;
   this.status.sleep = 0;
   this.lastHitBy = from;
   const game = this.game;
@@ -171,6 +176,8 @@ C.useAbility = function (id) {
   if (!id) return false;
   const a = G.ABILITY_BY_ID[id];
   if (a && a.kind === 'fly' && this.buff.fly > 0) { this.endFlight(); return true; }
+  if (a && (a.kind === 'grab' || a.kind === 'latch') && this.grip) { G.Grapple.release(this, true); return true; }
+  if (this.heldBy) { if (this.isPlayer) this.game.ui.toast('Сначала вырвись: жми ' + G.keyName(G.Input.bindings.jump), 'warn', 1); return false; }
   if (!this.canUse(id)) {
     if (this.isPlayer && a) this.game.ui.toast(this.cds[id] > 0 ? a.name + ': перезарядка' : 'Мало энергии', 'warn', 0.8);
     return false;
@@ -209,7 +216,7 @@ C.useAbility = function (id) {
       this.buff.fly = this.isPlayer ? P.dur : 6 + this.wild.r() * 9;
       this.vel.y = 8; this.onGround = false; this.diveT = 0;
       fx.burst(this.pos.clone(), a.color, 16, 4); fx.ring(this.pos, a.color, 3);
-      if (this.isPlayer && !this.game.flyHint) { this.game.flyHint = true; this.game.ui.toast('Полёт: пробел — выше, Shift — ниже, атака — пикирование. Нажми способность ещё раз, чтобы приземлиться.', 'info', 6); }
+      if (this.isPlayer && !this.game.flyHint) { this.game.flyHint = true; this.game.ui.toast('Полёт: ' + G.keyName(G.Input.bindings.jump) + ' — выше, ' + G.keyName(G.Input.bindings.sneak) + ' — ниже, ' + G.keyName(G.Input.bindings.sprint) + ' — быстрее (тратит выносливость), атака — пикирование. Нажми способность ещё раз, чтобы приземлиться.', 'info', 6); }
       break;
     case 'drain': {
       let dealt = 0;
@@ -314,6 +321,7 @@ C.useAbility = function (id) {
     case 'decoy': game.spawnDecoy(this, P.dur); this.buff.stealth = Math.max(this.buff.stealth, 3); break;
     case 'orbs': this.buff.orbs = P.dur; fx.orbs(this, a.color, P.dur); break;
     case 'smoke': game.spawnSmoke(this, P.dur, P.radius); this.buff.stealth = Math.max(this.buff.stealth, P.dur * 0.6); break;
+    case 'latch': case 'grab': if (!G.Grapple.start(this, a)) { this.cds[id] = 0.5; this.en += a.energy; } break;
   }
   return true;
 };
@@ -321,7 +329,7 @@ C.useAbility = function (id) {
 // Анимации действий: какая поза у какого типа способности
 G.ACT_BY_KIND = { cone: 'breath', projectile: 'shoot', beam: 'shoot', aoe: 'roar?', heal: 'cast', aura: 'cast', regen: 'cast', buffDef: 'brace', thorns: 'brace',
   poison: 'cast', stealth: 'cast', orbs: 'cast', charm: 'cast', decoy: 'cast', smoke: 'cast', meteor: 'cast', swim: 'cast', blink: 'blink', shadowStep: 'blink',
-  strike: 'lunge', drain: 'lunge', dash: 'lunge', spin: 'spin', untarget: 'dig', leap: 'jump', fly: 'takeoff' };
+  strike: 'lunge', drain: 'lunge', dash: 'lunge', latch: 'lunge', grab: 'lunge', spin: 'spin', untarget: 'dig', leap: 'jump', fly: 'takeoff' };
 G.ACT_DUR = { breath: 0.9, shoot: 0.5, roar: 1.0, stomp: 0.8, cast: 0.9, brace: 0.7, blink: 0.4, lunge: 0.45, spin: 0.6, dig: 0.8, jump: 0.5, takeoff: 0.6, dive: 0.7 };
 C.playAct = function (type, dur) { this.act = { type, t: 0, dur: dur || G.ACT_DUR[type] || 0.8 }; this.anim.idleT = 0; this.idleAct = null; };
 C.endFlight = function () {
@@ -338,13 +346,13 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   for (const k in this.buff) if (this.buff[k] > 0) this.buff[k] -= dt;
   if (this.attackCd > 0) this.attackCd -= dt;
   if (this.attackT > 0) { this.attackT += dt * 3.5; if (this.attackT >= 1) this.attackT = 0; }
-  if (this.buff.fly > 0) this.en = Math.max(0, this.en - dt * 1.2);
-  else this.en = Math.min(this.maxEn(), this.en + dt * (5 + this.stat('energy') * 0.6) * (this.isPlayer && this.scared ? 0.5 : 1));
-  if (this.buff.fly > 0 && (this.en <= 0 || this.status.stun > 0 || this.status.sleep > 0 || this.buff.fly <= dt)) this.endFlight();
+  this.en = Math.min(this.maxEn(), this.en + dt * (5 + this.stat('energy') * 0.6) * (this.isPlayer && this.scared ? 0.5 : 1));
+  if (this.buff.fly > 0 && (this.status.stun > 0 || this.status.sleep > 0 || this.buff.fly <= dt)) this.endFlight();
   if (this.status.burn > 0) { this.dotT = (this.dotT || 0) + dt; if (this.dotT > 0.7) { this.dotT = 0; this.damage(3 + (this.burnFrom ? this.burnFrom.atk() * 0.25 : 2), this.burnFrom, { color: 0xff6a1a, knock: 0 }); } }
   if (this.status.poison > 0) { this.dotP = (this.dotP || 0) + dt; if (this.dotP > 0.9) { this.dotP = 0; this.damage(2 + this.level, this.lastHitBy, { color: 0x8cff4a, knock: 0 }); } }
   if (this.buff.regen > 0) this.hp = Math.min(this.maxHp(), this.hp + this.maxHp() * (this.regenRate || 0.05) * dt);
   if (this.dead) return;
+  if (this.grip) G.Grapple.holderTick(this, dt);
 
   const water = this.pos.y < G.WATER_Y - 0.25;
   let sp = this.speed() * (speedMul == null ? 1 : speedMul);
@@ -353,8 +361,13 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   else if (this.buff.swim > 0) sp *= 1.15;
   const flying = this.buff.fly > 0;
   if (flying) sp *= 1.7;
+  sp *= G.Survival.move(this, dt, water, flying);
+  if (this.grip && (this.grip.mode === 'drag' || this.grip.mode === 'carcass')) sp *= 0.6; else if (this.grip && this.grip.mode === 'carry') sp *= 0.85;
+  if (this.heldBy && this.heldBy.grip && this.heldBy.grip.mode === 'latch') sp *= 0.6;
   if (this.status.stun > 0 || this.status.root > 0 || this.status.sleep > 0 || this.buff.untarget > 0) sp = 0;
 
+  const pinned = (this.heldBy || this.grip) && G.Grapple.pin(this, dt);
+  if (!pinned) {
   const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
   const accel = flying ? 3.5 : this.onGround ? 12 : 4;
   this.vel.x = G.damp(this.vel.x, target.x, this.dashT > 0 ? 1 : accel, dt);
@@ -368,7 +381,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     let vy;
     if (this.isPlayer) vy = (wantDir.y || 0) * 7;
     else { const tg = this.flyTarget != null ? this.flyTarget : ground + 5 + Math.sin(this.anim.time * 0.7) * 1.5; vy = G.clamp((tg - this.pos.y) * 1.2, -6, 6); }
-    if (this.pos.y > ground + 40) vy = Math.min(vy, 0);
+    if (this.exhausted) vy = Math.min(vy, -2.2);
+    if (this.pos.y > Math.max(ground + 40, 90)) vy = Math.min(vy, 0);
     if (this.diveT > 0) this.diveT -= dt;
     else this.vel.y = G.damp(this.vel.y, vy + Math.sin(this.anim.time * 2.4) * 0.35, 3, dt);
   } else this.vel.y -= 22 * dt;
@@ -376,6 +390,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   this.pos.addScaledVector(this.vel, dt);
   const fl = water && this.p.body !== 'fish' ? Math.max(ground, G.WATER_Y - 0.6 * this.p.size) : ground;
   if (this.pos.y <= fl) {
+    if (this.thrownBy && !this.onGround) { const by = this.thrownBy; this.thrownBy = null; this.damage(by.atk() * 1.2, by, { knock: 2 }); this.status.stun = Math.max(this.status.stun, 1.2); }
     if (!this.onGround && this.leapSlam) {
       this.leapSlam = false;
       game.fx.ring(this.pos, 0xffffff, 4);
@@ -385,11 +400,12 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     if (wasAir && vyBefore < -6) this.anim.land = Math.min(1, -vyBefore / 16);
     if (flying && this.isPlayer && wantDir.y < 0) this.endFlight();
   } else this.onGround = this.pos.y - fl < 0.05;
-  if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, this.rig.radius * 0.8);
+  if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, this.rig.radius * 0.8, this.p.size);
+  }
 
   // поворот по движению
   const hs = Math.hypot(this.vel.x, this.vel.z);
-  this.moveAmount = G.clamp(hs / Math.max(1, this.speed()), 0, 1.3);
+  this.moveAmount = pinned ? (this.heldBy ? 0.7 : 0.2) : G.clamp(hs / Math.max(1, this.speed()), 0, 1.3);
   if (hs > 0.3 && this.status.stun <= 0 && (!this.faceLock || this.faceLock <= 0)) {
     const want = Math.atan2(this.vel.x, this.vel.z);
     const dy = G.angleDiff(this.yaw, want) * Math.min(1, dt * (flying ? 4 : 10));
@@ -458,10 +474,11 @@ C.onHurt = function (from) {
     const brave = a.bravery + a.aggression * 0.6 + (this.hp / this.maxHp() - 0.5);
     w.hostile = true; w.lostT = 0;
     if (brave > -0.2) { w.state = 'attack'; w.target = from; }
-    else { w.state = 'flee'; w.fleeFrom = from; }
+    else { w.state = 'flee'; w.fleeFrom = from; G.Survival.alarm(this, from); }
   } else if (from.wild) {
     w.state = this.p.axes.bravery > 0 ? 'attack' : 'flee';
     w.target = from; w.fleeFrom = from;
+    if (w.state === 'flee') G.Survival.alarm(this, from);
   }
 };
 
@@ -548,7 +565,7 @@ C.updateWild = function (dt) {
       mul = 1.0;
       if (w.abilityT <= 0) {
         if (this.hp < this.maxHp() * 0.45) this.aiAbility(['heal', 'regen', 'buffDef']);
-        else if (d < 9) this.aiAbility(['cone', 'projectile', 'aoe', 'strike', 'dash', 'poison', 'orbs', 'leap', 'thorns', 'buffDef', 'charm', 'drain', 'beam', 'meteor', 'spin']);
+        else if (d < 9) this.aiAbility(['latch', 'grab', 'cone', 'projectile', 'aoe', 'strike', 'dash', 'poison', 'orbs', 'leap', 'thorns', 'buffDef', 'charm', 'drain', 'beam', 'meteor', 'spin']);
       }
       break;
     }
@@ -559,13 +576,21 @@ C.updateWild = function (dt) {
       mul = 0.85;
       if (G.dist2(this.pos.x, this.pos.z, t.pos.x, t.pos.z) < 1.6 + this.rig.radius + t.rig.radius && this.attackCd <= 0) {
         this.faceTo(t.pos, dt);
-        this.attackCd = 2.2; this.attackT = 0.001;
-        t.damage(this.atk() * 0.4, this, { knock: 3 });
+        this.attackCd = 1.3; this.attackT = 0.001;
+        if (w.abilityT <= 0) this.aiAbility(['latch', 'grab', 'strike', 'drain']);
+        else t.damage(this.atk() * 0.8, this, { knock: 2 });
       }
+      break;
+    }
+    case 'forage': case 'eat': {
+      const m = G.Survival.npcMove(this, dt, towards);
+      if (m) { mul = m.mul; if (m.stop) dir = { x: 0, z: 0 }; }
       break;
     }
     case 'sleep': break;
   }
+  // бег: убегающие и догоняющие тратят выносливость
+  this.sprintWant = (w.state === 'flee' || w.state === 'hunt' || (w.state === 'attack' && w.target && G.dist2(this.pos.x, this.pos.z, w.target.pos.x, w.target.pos.z) > 4) || (w.state === 'follow' && dP > 10)) && this.stam > this.maxSt() * 0.15;
   if (this.windup > 0) {
     this.windup -= dt; dir = { x: 0, z: 0 };
     if (this.windup <= 0) { this.windup = 0; this.attackCd = 0; this.meleeAttack(1); }
@@ -613,7 +638,12 @@ C.decide = function (dP) {
         }
       }
     } else if (w.state === 'attack' && (!w.target || w.target.dead || !w.target.wild || !w.target.wild.hostile)) w.state = 'follow';
+    if (w.state === 'forage' || w.state === 'eat') { if (dP > 30) w.state = 'follow'; return; }
+    if (w.state !== 'attack' && G.Survival.npcThink(this)) return;
     if (w.state !== 'attack') w.state = 'follow';
+    // друг иногда приносит угощение
+    w.giftT = (w.giftT == null ? 60 + w.r() * 60 : w.giftT) - 0.3;
+    if (w.giftT <= 0 && dP < 10 && player.hunger < 60) { w.giftT = 90 + w.r() * 60; game.food++; game.ui.toast(this.p.name + ' принёс тебе ягоду 🍓', 'good', 2); game.fx.hearts(this); }
     return;
   }
 
@@ -651,14 +681,21 @@ C.decide = function (dP) {
   if (w.state === 'flee' && w.fleeFrom && w.fleeFrom !== pl) {
     if (w.fleeFrom.dead || w.fleeFrom.pos.distanceTo(this.pos) > 14) w.state = 'wander'; else return;
   }
-  if (w.state === 'attack' && w.target && w.target !== pl && !w.target.dead) return; // драка с другим диким
+  if (w.state === 'attack' && w.target && w.target !== pl && !w.target.dead) { if (w.target.pos.distanceTo(this.pos) > 18 || w.r() < 0.01) { w.state = 'wander'; w.target = null; } return; } // драка с другим диким
+  if (w.state === 'forage' || w.state === 'eat') { if (!visible || w.hostile || dP > 8) return; }
+  if (G.Survival.npcThink(this)) return;
+  // территория: задиры прогоняют чужаков от своего дома
+  if (w.state === 'wander' && a.aggression > 0.45 && w.r() < 0.04) {
+    const rival = game.wilds.find(o => o !== this && !o.dead && !o.wild.isFriend && o.p.size > this.p.size * 0.6 && o.p.size < this.p.size * 1.5 && (o.p.species === this.p.species || (o.p.diet === this.p.diet && this.p.diet === 'carnivore')) && G.dist2(o.pos.x, o.pos.z, w.home.x, w.home.z) < 12 && o.pos.distanceTo(this.pos) < 10);
+    if (rival) { w.state = 'attack'; w.target = rival; rival.wild.state = rival.p.axes.bravery > 0.2 ? 'attack' : 'flee'; rival.wild.target = this; rival.wild.fleeFrom = this; game.ui.toastNear(this, this.p.name + ' прогоняет чужака со своей земли!', 'info'); return; }
+  }
 
   // Хищники охотятся на мелких, мелкие убегают.
   if (a.aggression > 0.4 && w.r() < 0.05 && w.state === 'wander') {
     const prey = game.wilds.find(o => o !== this && !o.dead && !o.wild.isFriend && o.p.size < this.p.size * 0.7 && o.pos.distanceTo(this.pos) < 14);
-    if (prey) { w.state = 'hunt'; w.target = prey; prey.wild.state = 'flee'; prey.wild.fleeFrom = this; return; }
+    if (prey) { w.state = 'hunt'; w.target = prey; prey.wild.state = 'flee'; prey.wild.fleeFrom = this; G.Survival.alarm(prey, this); return; }
   }
-  if (w.state === 'hunt') { if (!w.target || w.target.dead || w.target.pos.distanceTo(this.pos) > 20 || w.r() < 0.02) { w.state = 'wander'; w.target = null; } else if (!visible) return; }
+  if (w.state === 'hunt') { if (!w.target || w.target.dead || w.target.pos.distanceTo(this.pos) > (this.hunger < 40 ? 32 : 20) || (this.exhausted && w.r() < 0.1) || w.r() < (this.hunger < 40 ? 0.003 : 0.02)) { w.state = 'wander'; w.target = null; } else if (!visible) return; }
 
   if (visible) {
     const scary = pl.p.size > this.p.size * 1.5 || (pl.lastAttackT != null && game.time - pl.lastAttackT < 4 && dP < 12);

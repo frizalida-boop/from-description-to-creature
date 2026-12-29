@@ -162,7 +162,7 @@ G.makeTinter = function (p) {
       m.map = sk.map; m.normalMap = sk.normalMap; if (sk.normalScale) m.normalScale = sk.normalScale.clone();
       if (role === 'primary') { m.roughness = sk.roughness; m.metalness = sk.metalness; }
     }
-    if (role === 'primary' && m.color) m.color.multiply(new THREE.Color(p.colors.primary).convertSRGBToLinear());
+    if (role === 'primary' && m.color) { m.color.multiply(new THREE.Color(p.colors.primary).convertSRGBToLinear()); G.applyPattern(m, p); }
     if (role === 'secondary' && m.color) m.color.multiply(new THREE.Color(p.colors.secondary).convertSRGBToLinear());
     if (m.emissive) {
       if (role === 'eye' && p.glow) { m.emissive = new THREE.Color(p.colors.secondary); m.emissiveIntensity = 1.5; }
@@ -250,6 +250,7 @@ G.buildModelFromParts = function (p) {
   }
 
   group.updateMatrixWorld(true);
+  G.fitPattern(group);
   const box = new THREE.Box3().setFromObject(scaleG);
   const size = box.getSize(new THREE.Vector3());
   rig.height = size.y;
@@ -310,6 +311,7 @@ G.buildNpcModel = function (p) {
   }
   scaleG.scale.setScalar(p.size);
   group.updateMatrixWorld(true);
+  G.fitPattern(inst);
   const box = new THREE.Box3();
   inst.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); box.union(bb); } });
   const size = box.getSize(new THREE.Vector3());

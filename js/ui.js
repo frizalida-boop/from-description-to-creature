@@ -92,13 +92,36 @@ U.bindUI = function () {
   this.pad = G.DrawPad($('draw-canvas'));
   const setMode = (m) => {
     this.mode = m;
-    $('tab-text').classList.toggle('on', m === 'text'); $('tab-draw').classList.toggle('on', m === 'draw');
-    $('draw-box').classList.toggle('hidden', m !== 'draw'); $('examples').classList.toggle('hidden', m === 'draw');
+    $('tab-text').classList.toggle('on', m === 'text'); $('tab-draw').classList.toggle('on', m === 'draw'); $('tab-photo').classList.toggle('on', m === 'photo');
+    $('draw-box').classList.toggle('hidden', m !== 'draw'); $('photo-box').classList.toggle('hidden', m !== 'photo'); $('examples').classList.toggle('hidden', m !== 'text');
     document.querySelector('.create-left').classList.toggle('drawing', m === 'draw');
-    $('create-title').textContent = m === 'draw' ? 'Нарисуй своё существо' : 'Опиши своё существо';
-    $('desc').placeholder = m === 'draw' ? 'Характер и способности (необязательно): например, добрый, умеет лечить' : 'Например: застенчивая светящаяся лиса, которая умеет телепортироваться';
+    $('create-title').textContent = m === 'draw' ? 'Нарисуй своё существо' : m === 'photo' ? 'Покажи картинку существа' : 'Опиши своё существо';
+    $('desc').placeholder = m !== 'text' ? 'Характер и способности (необязательно): например, добрый, умеет лечить' : 'Например: застенчивая светящаяся лиса, которая умеет телепортироваться';
   };
-  click('tab-text', () => setMode('text')); click('tab-draw', () => setMode('draw'));
+  click('tab-text', () => setMode('text')); click('tab-draw', () => setMode('draw')); click('tab-photo', () => setMode('photo'));
+  // фото существа: уменьшаем до 768 px и храним как JPEG
+  $('photo-file').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 768 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      this.photo = cv.toDataURL('image/jpeg', 0.85); this.photoCanvas = cv;
+      $('photo-img').src = this.photo; $('photo-drop').classList.add('has');
+      URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(f);
+  });
+  // случайное существо
+  click('btn-random', () => {
+    const r = G.rng(Math.floor(Math.random() * 1e9));
+    setMode('text');
+    $('desc').value = G.makeWildDescription(r, null, r.chance(0.5) ? r.pick(Object.keys(G.ZONES)) : null).slice(0, 200); this.updateCount();
+    $('seed').value = 1 + Math.floor(Math.random() * 99999);
+    this.randomLook = r;
+    this.doCreate();
+  });
   const sw = $('draw-colors');
   ['#2a2320', '#ffffff', '#8a5a3a', '#e07a2e', '#f2c94c', '#4caf50', '#3a7bd5', '#8e5bd6', '#f28fb6', '#d64541', '#9aa0a6'].forEach((col, i) => {
     const b = document.createElement('button'); b.style.background = col; b.title = col; if (!i) b.classList.add('on');
@@ -110,7 +133,7 @@ U.bindUI = function () {
   const setTool = (t) => { this.pad.tool = t; ['brush', 'fill', 'eraser'].forEach(k => $('tool-' + k).classList.toggle('on', k === t)); };
   click('tool-brush', () => setTool('brush')); click('tool-fill', () => setTool('fill')); click('tool-eraser', () => setTool('eraser'));
   this.drawView = 'side';
-  const setView = (v) => { this.drawView = v; view-side.classList.toggle('on', v === 'side'); view-front.classList.toggle('on', v === 'front'); };
+  const setView = (v) => { this.drawView = v; $('view-side').classList.toggle('on', v === 'side'); $('view-front').classList.toggle('on', v === 'front'); };
   click('view-side', () => setView('side')); click('view-front', () => setView('front'));
   click('tool-undo', () => this.pad.undoLast()); click('tool-clear', () => this.pad.clear());
   window.addEventListener('keydown', (e) => { if (this.mode === 'draw' && (e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !$('create').classList.contains('hidden')) { e.preventDefault(); this.pad.undoLast(); } });
@@ -152,6 +175,26 @@ U.bindUI = function () {
   window.addEventListener('mousemove', (e) => { if (drag) { this.pvRot = (this.pvRot || 0) + (e.clientX - lx) * 0.01; lx = e.clientX; this.pvAuto = 3; } });
 };
 
+// Два главных цвета картинки без фона (фон берём по краям).
+G.photoColors = function (cv) {
+  if (!cv) return null;
+  const W = 48, H = Math.max(1, Math.round(48 * cv.height / cv.width)), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'); x.drawImage(cv, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, bins = new Map(), edge = new Map();
+  const key = (i) => ((d[i] >> 5) << 6) | ((d[i + 1] >> 5) << 3) | (d[i + 2] >> 5);
+  for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) {
+    const i = (yy * W + xx) * 4, k = key(i), isEdge = xx < 3 || yy < 3 || xx >= W - 3 || yy >= H - 3;
+    const m = isEdge ? edge : bins; const b = m.get(k) || { n: 0, r: 0, g: 0, b: 0 }; b.n++; b.r += d[i]; b.g += d[i + 1]; b.b += d[i + 2]; m.set(k, b);
+  }
+  const edgeN = [...edge.values()].reduce((s, b) => s + b.n, 0);
+  const list = [...bins.entries()].filter(([k]) => !edge.has(k) || edge.get(k).n < edgeN * 0.08).map(([, b]) => b).sort((a, b) => b.n - a.n);
+  if (!list.length) return null;
+  const hex = (b) => ((Math.round(b.r / b.n) << 16) | (Math.round(b.g / b.n) << 8) | Math.round(b.b / b.n));
+  const a = list[0], c0 = new THREE.Color(hex(a));
+  const second = list.slice(1).find(b => new THREE.Color(hex(b)).sub(c0).toArray().reduce((s, v) => s + Math.abs(v), 0) > 0.35) || list[1] || a;
+  return [hex(a), hex(second)];
+};
+
 U.updateCount = function () { $('desc-count').textContent = $('desc').value.length + ' / 200'; };
 
 // ---------- Экран создания ----------
@@ -171,7 +214,21 @@ U.doCreate = async function () {
       if (this.pad.isEmpty()) throw new Error('сначала нарисуй существо');
       png = this.pad.toPNG();
     }
+    if (this.mode === 'photo') {
+      if (!this.photo) throw new Error('сначала выбери картинку');
+      png = this.photo;
+    }
     const res = await G.AI.create(text, seed, this.game.settings, png);
+    if (this.mode === 'photo') {
+      png = null;
+      if (res.passport.source !== 'claude') {
+        // без Claude: только цвета с картинки
+        const cols = G.photoColors(this.photoCanvas);
+        if (cols) { res.passport.colors.primary = cols[0]; res.passport.colors.secondary = cols[1]; }
+        res.note = (res.note ? res.note + ' ' : '') + 'Без Claude вид по фото не узнать: взяты только цвета. Включи Claude в настройках.';
+      }
+    }
+    if (this.randomLook) { G.randomLook(res.passport, this.randomLook, 1); this.randomLook = null; }
     if (png) {
       res.passport.drawing = { png, view: this.drawView };
       const d = await G.Drawn.prepare(res.passport);
@@ -279,7 +336,18 @@ U.stopPreview = function () { this.pvLoop = false; };
 U.updateHUD = function () {
   const g = this.game, pl = g.player;
   if (!pl) return;
-  $('hud-name').textContent = pl.p.name + ' · ' + pl.p.speciesName;
+  const D = G.DIETS[pl.p.diet] || G.DIETS.omnivore;
+  $('hud-name').textContent = pl.p.name + ' · ' + pl.p.speciesName + ' · ' + D.icon + ' ' + D.name;
+  const st = $('st-fill').parentNode;
+  $('st-fill').style.width = (pl.stam / pl.maxSt() * 100) + '%'; $('st-text').textContent = 'Выносливость ' + Math.floor(pl.stam);
+  st.classList.toggle('tired', !!pl.exhausted);
+  $('hu-fill').style.width = pl.hunger + '%'; $('hu-text').textContent = '🍖 ' + Math.round(pl.hunger);
+  $('th-fill').style.width = pl.thirst + '%'; $('th-text').textContent = '💧 ' + Math.round(pl.thirst);
+  $('hu-fill').parentNode.classList.toggle('low', pl.hunger < 20); $('th-fill').parentNode.classList.toggle('low', pl.thirst < 20);
+  // захват
+  const gb = $('grip-bar');
+  const hg = pl.heldBy && pl.heldBy.grip ? pl.heldBy.grip : pl.grip && pl.grip.target ? pl.grip : null;
+  if (hg) { gb.classList.remove('hidden'); $('grip-fill').style.width = Math.max(0, hg.hold) + '%'; $('grip-text').textContent = pl.heldBy ? (hg.mode === 'latch' ? pl.heldBy.p.name + ' вцепился! ' : pl.heldBy.p.name + ' держит тебя! ') + 'Жми ' + G.keyName(G.Input.bindings.jump) + ' — вырваться' : (hg.mode === 'latch' ? 'Держишь хватку: ' : hg.mode === 'carry' ? 'Несёшь: ' : 'Тащишь: ') + hg.target.p.name; } else gb.classList.add('hidden');
   $('hp-fill').style.width = (pl.hp / pl.maxHp() * 100) + '%';
   $('hp-text').textContent = Math.ceil(pl.hp) + ' / ' + pl.maxHp();
   $('en-fill').style.width = (pl.en / pl.maxEn() * 100) + '%';
@@ -312,9 +380,9 @@ U.updateHUD = function () {
   const tp = $('hud-target');
   if (t) {
     tp.classList.remove('hidden');
-    $('tg-name').textContent = t.p.name + ' — ' + t.p.speciesName + ', ур. ' + t.level;
+    $('tg-name').textContent = t.p.name + ' — ' + t.p.speciesName + ' ' + (G.DIETS[t.p.diet] || G.DIETS.omnivore).icon + ', ур. ' + t.level + (t.hunger < 35 ? ' · голоден' : '');
     const w = t.wild;
-    const ATT = { wander: 'гуляет', watch: 'наблюдает за тобой', approach: 'подходит посмотреть', follow: 'идёт за тобой', flee: 'убегает', avoidFire: 'боится огня', attack: 'нападает!', hunt: 'охотится', sleep: 'спит' };
+    const ATT = { wander: 'гуляет', watch: 'наблюдает за тобой', approach: 'подходит посмотреть', follow: 'идёт за тобой', flee: 'убегает', avoidFire: 'боится огня', attack: 'нападает!', hunt: 'охотится', sleep: 'спит', forage: 'ищет еду', eat: 'ест' };
     let att = w.isFriend ? '💖 Друг · ' + (ATT[w.state] || '') : (w.hostile ? '😠 Враждебен · ' : '') + (ATT[w.state] || '');
     if (t.status.sleep > 0) att = '💤 спит';
     if (t.status.stun > 0) att += ' · оглушён';
@@ -326,7 +394,9 @@ U.updateHUD = function () {
   const pr = $('prompt');
   const near = g.nearestWild(pl.pos, 3.8);
   const ik = pad ? G.PAD_NAMES[G.Input.padBindings.interact] : G.keyName(G.Input.bindings.interact);
-  if (near && !(near.wild.state === 'attack' && near.wild.target === pl)) {
+  const eatP = G.Survival.promptFor(pl);
+  if (eatP && (!near || pl.hunger < 50 || pl.thirst < 50)) { pr.classList.remove('hidden'); pr.textContent = ik + ' — ' + eatP; }
+  else if (near && !(near.wild.state === 'attack' && near.wild.target === pl)) {
     pr.classList.remove('hidden');
     pr.textContent = near.wild.isFriend ? ik + ' — погладить друга' : (g.food > 0 ? ik + ' — угостить ягодой (' + g.food + ')' : ik + ' — подружиться (нужны ягоды для угощения)');
   } else pr.classList.add('hidden');

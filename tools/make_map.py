@@ -107,6 +107,11 @@ M = {
     'reed': mat('reed', (0.12, 0.16, 0.08), 0.8),
     'berrybush': mat('berrybush', (0.06, 0.16, 0.08), 0.85, t_leaf),
     'snow': mat('snow', (0.55, 0.6, 0.7), 0.7, t_smooth),
+    'clay': mat('clay', (0.33, 0.22, 0.14), 0.95, t_stone),
+    'grass': mat('grass', (0.1, 0.22, 0.08), 0.85),
+    'kelp': mat('kelp', (0.06, 0.2, 0.12), 0.7),
+    'fruitleaves': mat('fruitleaves', (0.09, 0.2, 0.08), 0.85, t_leaf),
+    'twig': mat('twig', (0.25, 0.18, 0.11), 0.95, t_bark),
 }
 
 # ---------------------------------------------------------------- helpers
@@ -389,6 +394,96 @@ for k in range(6):
 cone('orb', 'crystal', p, (0, 1.2, 0.95), 0.25, 0.25, 0.5, seg=8)
 p = prop('stone_ring_stone', zone='forest,ruins', collide=0.6)
 block('menhir', 'stone', p, (0, 1.5, 0), (0.9, 3.0, 0.6), chip=0.12, seed=60)
+
+# ================================================================ DIET AREAS, CAVES, SKY NESTS
+# fruit trees: rounder, lighter crowns; the game hangs glowing fruit on them
+for i in range(2):
+    p = prop('fruit_tree_%d' % i, zone='forest,lake,meadow', collide=0.5, fruit=1)
+    nodes, edges = branch_tree(140 + i, 4.5, 1.1, 1, 0.38)
+    skin_tree('trunk', 'bark', p, nodes, edges)
+    tips = [n[0] for n in nodes[len(nodes) // 3:]]
+    random.seed(150 + i)
+    for k, tp in enumerate(random.sample(tips, min(5, len(tips)))):
+        blob('crown', 'fruitleaves', p, (tp[0], tp[1] + 0.5, tp[2]), random.uniform(1.5, 2.1), sub=2, amp=0.25, freq=1.3, seed=k + i * 30 + 300, scale=(1, 0.8, 1))
+
+# termite / ant mound: clay spires
+p = prop('insect_mound', zone='meadow,ruins,forest', collide=0.9, insects=1)
+random.seed(170)
+blob('mound', 'clay', p, (0, 0.3, 0), 1.2, sub=3, amp=0.3, freq=1.6, seed=171, scale=(1.1, 0.7, 1.1), flat_bottom=True, smooth=False)
+for k in range(6):
+    a = random.uniform(0, math.pi * 2); d = random.uniform(0, 0.7); h = random.uniform(1.2, 3.2)
+    cone('spire', 'clay', p, (math.cos(a) * d, 0.2, math.sin(a) * d), random.uniform(0.25, 0.45), 0.06, h, seg=7, jitter=0.07, seed=172 + k)
+
+# nectar flower: tall stem with a glowing cup of petals (material cap = glows, tinted per instance)
+p = prop('nectar_flower', zone='meadow,mushroom', glow=1, nectar=1)
+skin_tree('stem', 'grass', p, [((0, 0, 0), 0.07), ((0.1, 0.8, 0), 0.05), ((0, 1.5, 0.05), 0.04)], [(0, 1), (1, 2)])
+for k in range(6):
+    a = k / 6 * math.pi * 2
+    bm = bmesh.new()
+    pts = [(0, 1.5, 0), (math.cos(a - 0.35) * 0.35, 1.62, math.sin(a - 0.35) * 0.35), (math.cos(a) * 0.62, 1.85, math.sin(a) * 0.62), (math.cos(a + 0.35) * 0.35, 1.62, math.sin(a + 0.35) * 0.35)]
+    vs = [bm.verts.new(G(*q)) for q in pts]; bm.faces.new(vs)
+    to_obj('petal', bm, 'cap', p, smooth=False)
+for k in range(3):
+    a = k * 2.1
+    bm = bmesh.new()
+    pts = [(0, 0.3, 0), (math.cos(a) * 0.5, 0.5, math.sin(a) * 0.5), (math.cos(a + 0.4) * 0.2, 0.55, math.sin(a + 0.4) * 0.2)]
+    vs = [bm.verts.new(G(*q)) for q in pts]; bm.faces.new(vs)
+    to_obj('leaf', bm, 'grass', p, smooth=False)
+
+# tall grass tuft (meadow)
+for i in range(2):
+    p = prop('grass_%d' % i, zone='meadow')
+    random.seed(190 + i)
+    for k in range(7):
+        x, z = random.uniform(-0.35, 0.35), random.uniform(-0.35, 0.35)
+        h = random.uniform(0.3, 0.6) * (1 + i * 0.3)
+        a = random.uniform(0, math.pi * 2)
+        bm = bmesh.new()
+        pts = [(x - math.cos(a) * 0.06, 0, z - math.sin(a) * 0.06), (x + math.cos(a) * 0.06, 0, z + math.sin(a) * 0.06), (x + random.uniform(-0.2, 0.2), h, z + random.uniform(-0.2, 0.2))]
+        vs = [bm.verts.new(G(*q)) for q in pts]; bm.faces.new(vs)
+        to_obj('blade', bm, 'grass', p, smooth=False)
+
+# kelp for deep water
+p = prop('kelp', zone='lake')
+random.seed(200)
+for k in range(4):
+    x, z = random.uniform(-0.6, 0.6), random.uniform(-0.6, 0.6)
+    pts = [((x, 0, z), 0.12)]
+    for s in range(1, 6):
+        pts.append(((x + math.sin(s * 1.3 + k) * 0.35, s * 1.1, z + math.cos(s * 0.9 + k) * 0.3), 0.1 - s * 0.012))
+    skin_tree('kelp', 'kelp', p, pts, [(s, s + 1) for s in range(5)])
+
+# cave: rock shell open to +z (game), the inside is dark and dry
+for i in range(2):
+    p = prop('cave_%d' % i, zone='mountains,forest', collide=0, cave=1)
+    R = 4.5 + i * 1.2
+    bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=3, radius=R)
+    kill = [v for v in bm.verts if v.co.z < -R * 0.08 or (-v.co.y > R * 0.32 and v.co.z < R * 0.75)]
+    bmesh.ops.delete(bm, geom=kill, context='VERTS')
+    bm.normal_update(); displace(bm, R * 0.12, 1.4 / R, 210 + i)
+    for v in bm.verts:
+        v.co.z *= 0.75; v.co.y *= 1.1
+    me = bpy.data.meshes.new('cave'); bm.to_mesh(me); bm.free()
+    ob = bpy.data.objects.new(un('shell'), me); coll.objects.link(ob)
+    sol = ob.modifiers.new('sol', 'SOLIDIFY'); sol.thickness = 0.9; sol.offset = 1.0
+    dg = bpy.context.evaluated_depsgraph_get()
+    nm = bpy.data.meshes.new_from_object(ob.evaluated_get(dg), depsgraph=dg)
+    ob.modifiers.clear(); ob.data = nm; box_uv(nm); nm.shade_flat(); nm.materials.append(M['stone']); ob.parent = p
+    blob('moss', 'moss', p, (0, R * 0.72, -0.6), R * 0.55, sub=2, amp=0.3, freq=1.4, seed=220 + i, scale=(1.4, 0.35, 1.3))
+    random.seed(230 + i)
+    for k in range(5):
+        a = [0.02, 0.98, 1.25, 1.5, 1.75][k] * math.pi
+        blob('boulder', 'stone', p, (math.cos(a) * (R + 0.6), 0.3, math.sin(a) * (R + 0.6) * 0.9 + 0.8), random.uniform(0.6, 1.2), sub=2, amp=0.35, freq=1.3, seed=240 + k + i * 9, flat_bottom=True, smooth=False)
+
+# nest for sky pillars
+p = prop('nest', zone='mountains')
+random.seed(260)
+for k in range(14):
+    a = k / 14 * math.pi * 2
+    skin_tree('twig', 'twig', p, [((math.cos(a) * 1.1, 0.25, math.sin(a) * 1.1), 0.12), ((math.cos(a + 0.9) * 1.2, 0.45, math.sin(a + 0.9) * 1.2), 0.09)], [(0, 1)])
+blob('bed', 'twig', p, (0, 0.15, 0), 1.0, sub=2, amp=0.2, scale=(1, 0.25, 1), flat_bottom=True)
+for k in range(3):
+    blob('egg', 'snow', p, (math.cos(k * 2.1) * 0.35, 0.4, math.sin(k * 2.1) * 0.35), 0.22, sub=2, amp=0.03, scale=(1, 1.3, 1))
 
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_apply=True, export_yup=True)
 props = [o.name for o in bpy.data.objects if o.name.startswith('prop__')]

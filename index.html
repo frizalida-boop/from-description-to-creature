@@ -28,7 +28,7 @@
 <section id="create" class="screen">
   <div class="create-wrap">
     <div class="create-left panel">
-      <div class="tabs"><button id="tab-text" class="small on">Словами</button><button id="tab-draw" class="small">Рисунком</button></div>
+      <div class="tabs"><button id="tab-text" class="small on">Словами</button><button id="tab-draw" class="small">Рисунком</button><button id="tab-photo" class="small">По фото</button><button id="btn-random" class="small" title="Случайное существо: вид, цвета, узор и шкура">🎲 Случайное</button></div>
       <h2 id="create-title">Опиши своё существо</h2>
       <div id="draw-box" class="hidden">
         <canvas id="draw-canvas" width="640" height="480"></canvas>
@@ -46,6 +46,10 @@
         </div>
         <div class="draw-tools"><span class="note">На рисунке:</span><button id="view-side" class="small on">вид сбоку</button><button id="view-front" class="small">вид спереди</button></div>
         <div class="note">Нарисуй существо <b>сбоку мордой вправо</b> или <b>спереди</b>, лапы внизу. Обведи контур и закрась заливкой — модель повторит форму и цвета рисунка. Ниже можно описать характер и способности (необязательно).</div>
+      </div>
+      <div id="photo-box" class="hidden">
+        <label id="photo-drop" class="photo-drop"><input id="photo-file" type="file" accept="image/*"><img id="photo-img" alt=""><span id="photo-hint">Нажми, чтобы выбрать картинку существа (фото или рисунок)</span></label>
+        <div class="note">Claude посмотрит на картинку, выберет похожую модель и перекрасит её в цвета с фото. Ниже можно дописать характер и способности.</div>
       </div>
       <textarea id="desc" maxlength="200" placeholder="Например: застенчивая светящаяся лиса, которая умеет телепортироваться"></textarea>
       <div class="row between"><span id="desc-count" class="note">0 / 200</span>
@@ -86,10 +90,13 @@
     <div id="hud-name"></div>
     <div class="bar hp"><div id="hp-fill"></div><span id="hp-text"></span></div>
     <div class="bar en"><div id="en-fill"></div><span id="en-text"></span></div>
+    <div class="bar st"><div id="st-fill"></div><span id="st-text"></span></div>
+    <div class="needs"><div class="bar hu" title="Голод"><div id="hu-fill"></div><span id="hu-text"></span></div><div class="bar th" title="Жажда"><div id="th-fill"></div><span id="th-text"></span></div></div>
     <div class="row small-gap"><span id="lvl"></span><div class="bar xp"><div id="xp-fill"></div></div></div>
     <div id="food" class="note"></div>
     <div id="points-hint" class="note hidden"></div>
   </div>
+  <div id="grip-bar" class="hidden"><div id="grip-text"></div><div class="bar"><div id="grip-fill"></div></div></div>
   <div id="hud-target" class="panel hidden">
     <div id="tg-name"></div>
     <div id="tg-att" class="note"></div>
@@ -181,6 +188,7 @@
 <script src="lib/GLTFLoader.js"></script><script src="lib/SkeletonUtils.js"></script>
 <script src="js/core.js"></script>
 <script src="js/data.js"></script>
+<script src="js/survival.js"></script>
 <script src="js/passport.js"></script>
 <script src="js/model.js"></script>
 <script src="js/drawn.js"></script>

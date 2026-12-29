@@ -1,14 +1,14 @@
 // Ввод: клавиатура, мышь, геймпад. Все кнопки переназначаются.
 'use strict';
 
-G.ACTIONS = ['forward', 'back', 'left', 'right', 'jump', 'attack', 'ab1', 'ab2', 'ab3', 'interact', 'sneak', 'card', 'pause'];
+G.ACTIONS = ['forward', 'back', 'left', 'right', 'jump', 'attack', 'ab1', 'ab2', 'ab3', 'interact', 'sprint', 'sneak', 'card', 'pause'];
 G.ACTION_NAMES = {
   forward: 'Вперёд', back: 'Назад', left: 'Влево', right: 'Вправо', jump: 'Прыжок', attack: 'Атака',
-  ab1: 'Способность 1', ab2: 'Способность 2', ab3: 'Способность 3', interact: 'Угостить / подружиться',
-  sneak: 'Красться', card: 'Карточка существа', pause: 'Пауза',
+  ab1: 'Способность 1', ab2: 'Способность 2', ab3: 'Способность 3', interact: 'Угостить, съесть, попить',
+  sprint: 'Бег', sneak: 'Красться / вниз в полёте', card: 'Карточка существа', pause: 'Пауза',
 };
-G.DEFAULT_KEYS = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', attack: 'Mouse0', ab1: 'KeyQ', ab2: 'KeyE', ab3: 'KeyR', interact: 'KeyF', sneak: 'ShiftLeft', card: 'Tab', pause: 'Escape' };
-G.DEFAULT_PAD = { forward: -1, back: -1, left: -1, right: -1, jump: 0, attack: 2, ab1: 4, ab2: 5, ab3: 3, interact: 1, sneak: 10, card: 8, pause: 9 };
+G.DEFAULT_KEYS = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', attack: 'Mouse0', ab1: 'KeyQ', ab2: 'KeyE', ab3: 'KeyR', interact: 'KeyF', sprint: 'ShiftLeft', sneak: 'KeyC', card: 'Tab', pause: 'Escape' };
+G.DEFAULT_PAD = { forward: -1, back: -1, left: -1, right: -1, jump: 0, attack: 2, ab1: 4, ab2: 5, ab3: 3, interact: 1, sprint: 10, sneak: 11, card: 8, pause: 9 };
 G.PAD_NAMES = ['A / Крест', 'B / Круг', 'X / Квадрат', 'Y / Треугольник', 'LB', 'RB', 'LT', 'RT', 'Select / Touchpad', 'Start / Options', 'L3', 'R3', 'Вверх', 'Вниз', 'Влево', 'Вправо', 'Home'];
 
 G.keyName = function (code) {
@@ -31,6 +31,9 @@ G.Input = {
     this.canvas = canvas;
     this.bindings = Object.assign({}, G.DEFAULT_KEYS, settings.keys || {});
     this.padBindings = Object.assign({}, G.DEFAULT_PAD, settings.pad || {});
+    // старые настройки: Shift был «красться», теперь это бег
+    if (this.bindings.sneak === this.bindings.sprint) this.bindings.sneak = 'KeyC';
+    if (this.padBindings.sneak === this.padBindings.sprint) this.padBindings.sneak = 11;
     window.addEventListener('keydown', (e) => {
       if (this.rebinding) { e.preventDefault(); const cb = this.rebinding; this.rebinding = null; cb({ type: 'key', code: e.code }); return; }
       if (e.code === 'Tab' || e.code === 'Space') { if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') return; e.preventDefault(); }

@@ -130,3 +130,23 @@ label input[type=range] { width: 160px; vertical-align: middle; }
 #draw-color { width: 30px; height: 26px; padding: 0; }
 #draw-size { width: 90px; }
 .create-left.drawing { width: 430px; }
+
+/* выносливость, голод, жажда */
+.bar.st { height: 10px; } .bar.st span { line-height: 9px; font-size: 9px; }
+.bar.st > div { background: linear-gradient(90deg, #e8c33a, #fff08a); }
+.bar.st.tired > div { background: linear-gradient(90deg, #8a6a2a, #b0904a); }
+.needs { display: flex; gap: 6px; }
+.needs .bar { flex: 1; height: 13px; } .needs .bar span { line-height: 12px; font-size: 10px; }
+.bar.hu > div { background: linear-gradient(90deg, #c8642a, #ffae5a); }
+.bar.th > div { background: linear-gradient(90deg, #2a6ac8, #6ac8ff); }
+.bar.low { animation: needblink 0.9s infinite; }
+@keyframes needblink { 50% { border-color: #ff5a5a; } }
+#grip-bar { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); width: 260px; text-align: center; }
+#grip-bar .bar > div { background: linear-gradient(90deg, #ff5a5a, #ffb05a); }
+
+/* фото */
+.photo-drop { display: flex; align-items: center; justify-content: center; position: relative; height: 260px; border: 2px dashed rgba(255,255,255,0.25); border-radius: 12px; cursor: pointer; overflow: hidden; background: rgba(0,0,0,0.25); margin-bottom: 8px; }
+.photo-drop input { display: none; }
+.photo-drop img { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
+.photo-drop.has img { display: block; } .photo-drop.has span { display: none; }
+.photo-drop span { opacity: 0.7; padding: 20px; text-align: center; }

@@ -38,6 +38,7 @@ G.makeWildDescription = function (r, forcedTrait, zone) {
 };
 
 G.Game = function () {
+  G.game = this;
   this.settings = G.loadSettings();
   G.Audio.setVolume(this.settings.volume);
   this.canvas = document.getElementById('game-canvas');
@@ -49,7 +50,7 @@ G.Game = function () {
   this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 600);
   this.camYaw = 0; this.camPitch = 0.35;
   this.state = 'menu';
-  this.wilds = []; this.projectiles = []; this.decoys = []; this.smokes = [];
+  this.wilds = []; this.projectiles = []; this.decoys = []; this.smokes = []; this.carcasses = [];
   this.time = 0;
   this.respawnQueue = [];
   this.discovered = [];
@@ -100,7 +101,8 @@ GP.teardown = function () {
   if (this.fx) this.fx.clear();
   this.wilds.forEach(w => w.dispose());
   if (this.player) this.player.dispose();
-  this.wilds = []; this.projectiles = []; this.decoys = []; this.smokes = []; this.respawnQueue = [];
+  if (this.carcasses) this.carcasses.forEach(k => G.Carcass.dispose(this, k));
+  this.wilds = []; this.projectiles = []; this.decoys = []; this.smokes = []; this.respawnQueue = []; this.carcasses = [];
   this.scene = null; this.player = null;
 };
 
@@ -117,6 +119,8 @@ GP.startNew = async function (passport) {
   this.enterPlay();
   this.ui.toast('Добро пожаловать в Тёмный лес! Вокруг пять земель: лес, озеро, горы, грибная долина и руины. С дикими существами можно подраться, подружиться или убежать.', 'good', 6);
   this.ui.toast('Собирай ягоды с кустов, чтобы угощать (F).', 'info', 6);
+  const D = G.DIETS[passport.diet];
+  this.ui.toast('Следи за голодом и жаждой. ' + D.icon + ' ' + passport.name + ' — ' + D.name.toLowerCase() + ': ' + D.desc + '. Пить можно из озёр, рек и луж. Shift — бег.', 'info', 8);
   this.save();
 };
 
@@ -162,6 +166,9 @@ GP.spawnWild = async function (text, seed, opts) {
   const res = await G.AI.create(text, seed, this.settings);
   if (!this.scene) return;
   const p = res.passport;
+  // у диких своя раскраска: цвета, узор и шкура
+  if (opts.look) { Object.assign(p, { colors: opts.look.colors || p.colors, pattern: opts.look.pattern, skin: opts.look.skin || p.skin }); }
+  else G.randomLook(p, G.rng(G.hash(text + '#look#' + seed)), 0.45);
   let x = opts.x, z = opts.z;
   const pp = this.player ? this.player.pos : { x: 0, z: 0 };
   if (x == null) {
@@ -173,6 +180,14 @@ GP.spawnWild = async function (text, seed, opts) {
       if (opts.far && Math.hypot(x - pp.x, z - pp.z) < 35) continue;
       if (!G.inWater(x, z) || p.body === 'fish') break;
     }
+  }
+  // норные живут у пещер, летуны — в гнёздах на столбах
+  const W = this.world, hr = G.rng(G.hash(text + '#home#' + seed));
+  if (!opts.home && !opts.look && !opts.near && W && Math.hypot(x, z) > 30) {
+    const burrow = ['worm', 'mouse', 'hedgehog', 'bat', 'spider', 'snake', 'gnome', 'rabbit', 'fox'].indexOf(p.species) >= 0;
+    const flier = p.body === 'bird' || ['bat', 'dragon', 'phoenix', 'owl'].indexOf(p.species) >= 0;
+    if (burrow && W.caves.length && hr() < 0.4) { const c = hr.pick(W.caves); x = c.x + (hr() - 0.5) * 8; z = c.z + (hr() - 0.5) * 8; opts.home = { x: c.x, z: c.z }; }
+    else if (flier && W.nests.length && hr() < 0.35) { const n = hr.pick(W.nests); x = n.x; z = n.z; opts.home = { x: n.x, z: n.z }; }
   }
   if (G.inWater(x, z) && p.body !== 'fish') { const s = this.findLand(x, z); x = s.x; z = s.z; }
   const lvlBase = this.player ? this.player.level : 1;
@@ -196,9 +211,9 @@ GP.save = function () {
   const pl = this.player;
   const data = {
     v: 1, savedAt: Date.now(), passport: pl.p, level: pl.level, xp: pl.xp, points: pl.points || 0, alloc: pl.alloc,
-    abilities: pl.abilities, equipped: pl.equipped, food: this.food, pos: { x: pl.pos.x, z: pl.pos.z }, yaw: pl.yaw,
+    abilities: pl.abilities, equipped: pl.equipped, food: this.food, needs: { hunger: Math.round(pl.hunger), thirst: Math.round(pl.thirst) }, pos: { x: pl.pos.x, z: pl.pos.z }, yaw: pl.yaw,
     discovered: this.discovered, unlocked: pl.unlocked || [], dayTime: this.world.dayTime,
-    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home })),
+    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin } })),
   };
   try { localStorage.setItem(G.SAVE_KEY, JSON.stringify(data)); this.lastSave = this.time; return true; } catch (e) { return false; }
 };
@@ -212,7 +227,7 @@ GP.loadGame = async function () {
   this.buildScene();
   this.discovered = d.discovered || []; this.food = d.food || 0; this.time = 0;
   if (d.dayTime != null) this.world.dayTime = d.dayTime;
-  this.player = new G.Creature(this, d.passport, { player: true, x: d.pos.x, z: d.pos.z, yaw: d.yaw, level: d.level, alloc: d.alloc, abilities: d.abilities, equipped: d.equipped });
+  this.player = new G.Creature(this, d.passport, { player: true, x: d.pos.x, z: d.pos.z, yaw: d.yaw, level: d.level, alloc: d.alloc, abilities: d.abilities, equipped: d.equipped, needs: d.needs });
   this.player.xp = d.xp; this.player.points = d.points; this.player.unlocked = d.unlocked || [];
   this.player.hp = this.player.maxHp();
   this.camYaw = d.yaw || 0;
@@ -313,8 +328,11 @@ GP.becomeFriend = function (w) {
 
 GP.interact = function () {
   const pl = this.player;
+  if (pl.heldBy) return;
   const w = this.nearestWild(pl.pos, 3.8, (x) => !(x.wild.state === 'attack' && x.wild.target === pl));
+  if (G.Survival.promptFor(pl) && (!w || pl.hunger < 50 || pl.thirst < 50) && G.Survival.playerEat(pl)) return;
   if (!w) {
+    if (G.Survival.playerEat(pl)) return;
     const any = this.nearestWild(pl.pos, 3.8);
     this.ui.toast(any ? 'Сначала успокой его: отойди и подожди' : 'Подойди ближе к существу', 'warn', 1.2);
     return;
@@ -345,7 +363,9 @@ GP.onDefeated = function (c, from) {
     this.fx.burst(c.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xffffff, 30, 5);
     setTimeout(() => {
       if (!this.player || this.player !== c) return;
-      c.dead = false; c.hp = c.maxHp(); c.en = c.maxEn();
+      c.dead = false; c.hp = c.maxHp(); c.en = c.maxEn(); c.stam = c.maxSt();
+      c.hunger = Math.max(c.hunger, 60); c.thirst = Math.max(c.thirst, 60);
+      if (c.grip) G.Grapple.release(c, false); if (c.heldBy && c.heldBy.grip) G.Grapple.release(c.heldBy, false); c.heldBy = null;
       c.pos.set(0, G.heightAt(0, 0), 0); c.vel.set(0, 0, 0);
       for (const k in c.status) c.status[k] = 0;
       this.wilds.forEach(w => { if (!w.wild.isFriend) { w.wild.hostile = false; w.wild.state = 'wander'; w.wild.target = null; } });
@@ -353,13 +373,16 @@ GP.onDefeated = function (c, from) {
     return;
   }
   c.dead = true;
+  if (c.grip) G.Grapple.release(c, false);
+  if (c.heldBy && c.heldBy.grip) G.Grapple.release(c.heldBy, false);
   G.Audio.play('defeat');
   this.fx.burst(c.pos.clone().add(new THREE.Vector3(0, c.rig.height * 0.5, 0)), 0xfff27a, 26, 5);
   this.fx.text(c.pos.clone().add(new THREE.Vector3(0, c.rig.height + 0.6, 0)), 'Побеждён!', '#fff27a');
   const byPlayer = from && (from.isPlayer || (from.wild && from.wild.isFriend));
   if (byPlayer) this.gainXP(25 + c.level * 12, 'Победа над ' + c.p.name);
   if (this.player.combatTarget === c) this.player.combatTarget = null;
-  c.removeT = 0.8;
+  G.Carcass.make(this, c);
+  c.carcassed = true;
   this.respawnQueue.push(this.time + 25);
 };
 
@@ -454,9 +477,10 @@ GP.updatePlayer = function (dt) {
   if (pl.scared && !this.scaredHint) { this.scaredHint = true; this.ui.toast('В темноте страшно: существо без света идёт медленнее. Держись у светящихся грибов.', 'info', 5); }
   let mul = pl.crouch ? 0.45 : 1;
   if (pl.scared) mul *= 0.85;
-  if (I.pressed('jump')) {
+  if (I.pressed('jump') && !pl.heldBy && !pl.grip) {
     if (pl.onGround) { pl.vel.y = 7.5 + (pl.p.axes.playfulness > 0.4 ? 1 : 0); pl.onGround = false; G.Audio.play('jump'); }
   }
+  pl.sprintWant = I.isDown('sprint') && !pl.crouch;
   if (pl.buff.fly > 0) { dir.y = (I.isDown('jump') ? 1 : 0) - (I.isDown('sneak') ? 1 : 0); pl.crouch = false; mul = 1; }
   if (I.pressed('attack')) { if (pl.meleeAttack(1)) pl.lastAttackT = this.time; }
   ['ab1', 'ab2', 'ab3'].forEach((k, i) => {
@@ -611,6 +635,7 @@ GP.step = function (dt) {
   // убираем побеждённых, выпускаем новых
   for (let i = this.wilds.length - 1; i >= 0; i--) {
     const w = this.wilds[i];
+    if (w.dead && w.carcassed) { this.wilds.splice(i, 1); continue; }
     if (w.dead && w.removeT != null) {
       w.removeT -= dt;
       w.rig.group.scale.setScalar(Math.max(0.01, w.removeT / 0.8));
@@ -625,6 +650,7 @@ GP.step = function (dt) {
       this.spawnWild(G.makeWildDescription(r, null, G.zoneAt(at.x, at.z)), r.int(1, 99999), at);
     }
   }
+  G.Carcass.update(this, dt);
   this.world.update(dt, pl.pos.x, pl.pos.z);
   this.updateCamera(dt);
   this.fx.update(dt, this.camera);

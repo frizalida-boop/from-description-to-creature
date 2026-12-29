@@ -12,8 +12,24 @@ G.ZONES = {
   mountains: { name: 'Туманные горы',    x: 5,    z: -140, ground: [0x2a3038, 0x343a44], species: ['голем', 'дракон', 'медведь', 'птица', 'феникс', 'волк', 'ящерица'] },
   mushroom:  { name: 'Грибная долина',   x: -125, z: 80,   ground: [0x231a33, 0x2d2440], species: ['бабочка', 'паук', 'гном', 'жук', 'гусеница', 'лягушка', 'мышь'] },
   ruins:     { name: 'Древние руины',    x: 80,   z: 125,  ground: [0x2c2c24, 0x37352a], species: ['летучая мышь', 'кошка', 'ящерица', 'обезьянка', 'змея', 'голем', 'феникс'] },
+  meadow:    { name: 'Цветущий луг',     x: -140, z: -60,  ground: [0x2a4a22, 0x3a5a26], species: ['кролик', 'олень', 'единорог', 'бабочка', 'мышь', 'птица', 'ёжик', 'лиса', 'волк'] },
 };
-G.LAKE = { x: 118, z: -12, r: 48 };
+// Река с гор через лес в озеро, каменные столбы для летунов.
+G.RIVER = [[-125, -52], [-90, -44], [-55, -52], [-20, -62], [15, -60], [45, -52], [75, -36], [100, -22], [112, -16]];
+G.PILLARS = [[58, -150, 6, 34], [76, -127, 5, 44], [44, -172, 6.5, 52], [92, -153, 5.5, 40], [70, -178, 5, 58], [30, -128, 4.5, 30]];
+G.riverDist = function (x, z) {
+  let best = 1e9;
+  const R = G.RIVER;
+  for (let i = 0; i < R.length - 1; i++) {
+    const ax = R[i][0], az = R[i][1], bx = R[i + 1][0], bz = R[i + 1][1];
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+    const t = G.clamp(((x - ax) * dx + (z - az) * dz) / L2, 0, 1);
+    const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+    if (d < best) best = d;
+  }
+  return best;
+};
+G.LAKE = { x: 118, z: -12, r: 54 };
 G.Ponds = [G.LAKE, { x: -40, z: 70, r: 11 }, { x: -150, z: 40, r: 9 }, { x: 30, z: 60, r: 8 }];
 
 const smooth = (e0, e1, x) => { const t = G.clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
@@ -48,13 +64,24 @@ G.heightAt = function (x, z) {
   // руины: выровненное плато с террасами
   const rk = w.ruins;
   if (rk > 0.3) { const target = 1.5 + Math.round((G.noise2(x * 0.03, z * 0.03) - 0.5) * 3) * 1.2; h = G.lerp(h, target, smooth(0.3, 0.7, rk)); }
+  // луг: пологие холмы
+  const mw = w.meadow || 0;
+  if (mw > 0.3) h = G.lerp(h, 0.8 + (G.noise2(x * 0.02 + 4, z * 0.02) - 0.5) * 3, smooth(0.3, 0.75, mw));
+  // столбы-скалы для летунов
+  for (const P of G.PILLARS) {
+    const d = Math.hypot(x - P[0], z - P[1]);
+    if (d < P[2] + 3) h = G.lerp(h, P[3] + (G.noise2(x * 0.3, z * 0.3) - 0.5) * 1.2, smooth(P[2] + 2.5, P[2], d));
+  }
+  // река
+  const dr = G.riverDist(x, z);
+  if (dr < 11) { const k = smooth(11, 3.5, dr); const bed = G.WATER_Y - 2 + (dr / 11) * (dr / 11) * 3; h = h * (1 - k) + Math.min(h, bed) * k; }
   // поляна старта
   const d0 = Math.hypot(x, z);
   h *= smooth(4, 18, d0);
   // озёра
   for (const p of G.Ponds) {
     const d = Math.hypot(x - p.x, z - p.z);
-    if (d < p.r) { const k = 1 - d / p.r; h -= k * k * (3 - 2 * k) * (p === G.LAKE ? 11 : 7); }
+    if (d < p.r) { const k = 1 - d / p.r; h -= k * k * (3 - 2 * k) * (p === G.LAKE ? 19 : 7); }
   }
   // островок посреди озера
   const di = Math.hypot(x - (G.LAKE.x + 8), z - (G.LAKE.z + 6));
@@ -256,8 +283,8 @@ G.World = function (scene, quality) {
   }
 
   // Грибные поляны (свет)
-  const glowCols = { forest: [0x3ff7ff, 0x9dff4a, 0x8a7bff], mushroom: [0xff5ae0, 0xffb43a, 0x3ff7ff, 0xb070ff], lake: [0x3ff7ff], ruins: [0x9dff4a, 0xffb43a], mountains: [0x8a7bff] };
-  const clusterN = { forest: 22, mushroom: 34, lake: 6, ruins: 7, mountains: 5 };
+  const glowCols = { forest: [0x3ff7ff, 0x9dff4a, 0x8a7bff], mushroom: [0xff5ae0, 0xffb43a, 0x3ff7ff, 0xb070ff], lake: [0x3ff7ff], ruins: [0x9dff4a, 0xffb43a], mountains: [0x8a7bff], meadow: [0xffd27f, 0xff7ae0] };
+  const clusterN = { forest: 20, mushroom: 34, lake: 6, ruins: 7, mountains: 5, meadow: 5 };
   for (const zk in clusterN) {
     let n = 0, tries = 0;
     while (n < clusterN[zk] && tries++ < 3000) {
@@ -278,17 +305,35 @@ G.World = function (scene, quality) {
   // гигантские грибы по долине
   for (let i = 0, t = 0; i < 40 && t < 3000; t++) { const p = rnd(); if (p.zone !== 'mushroom' || !dry(p.x, p.z) || !inside(p.x, p.z, 10) || !free(p.x, p.z, 3)) continue; put('giant_mushroom_' + r.int(0, 1), p.x, p.z, r.range(0.7, 1.5), { col: r.pick(glowCols.mushroom) }); i++; }
 
+  // пещеры (для норных) — до деревьев, чтобы вход был свободен
+  this.caves = [];
+  const caveSpots = [[-38, -128, 0.4], [-88, -96, 1.1], [26, -100, -0.3], [-70, 20, 2.6], [-104, 118, 2.2], [140, 60, -2]];
+  for (const [x, z, rot] of caveSpots) {
+    if (!dry(x, z, 1)) continue;
+    const kind = this.caves.length % 2, s = 1.7;
+    put('cave_' + kind, x, z, s, { rot, dy: -0.4 });
+    const R = (4.5 + kind * 1.2) * s;
+    for (let k = 0; k < 10; k++) {
+      const a = Math.PI * 0.62 + k / 9 * Math.PI * 0.76; // задняя половина
+      const lx = Math.sin(a) * R, lz = Math.cos(a) * R;
+      this.addCollider(x + lx * Math.cos(rot) + lz * Math.sin(rot), z - lx * Math.sin(rot) + lz * Math.cos(rot), 1.2);
+    }
+    for (const sd of [-1, 1]) { const lx = sd * R * 0.98, lz = R * 0.05; this.addCollider(x + lx * Math.cos(rot) + lz * Math.sin(rot), z - lx * Math.sin(rot) + lz * Math.cos(rot), 1.3); }
+    this.caves.push({ x, z, r: R * 0.8 });
+    this.landmarks.push({ name: 'Пещера', zone: G.zoneAt(x, z), x, z, r: 6, cave: true });
+  }
   // Деревья и всё остальное по зонам: [prop, плотность на 1000 м², масштаб]
   const flora = {
     forest: [['pine_0', 9, 0.8, 1.4], ['pine_1', 6, 0.8, 1.3], ['pine_2', 6, 0.8, 1.4], ['oak_0', 2, 0.8, 1.3], ['oak_1', 1.5, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
     lake: [['oak_0', 2.5, 0.8, 1.3], ['oak_1', 2, 0.8, 1.3], ['pine_2', 2, 0.8, 1.3], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
     mountains: [['pine_snow', 6, 0.8, 1.4], ['pine_2', 3, 0.7, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
     mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
+    meadow: [['grass_0', 30, 0.8, 1.3], ['grass_1', 22, 0.8, 1.2], ['oak_0', 0.8, 0.8, 1.3], ['oak_1', 0.6, 0.8, 1.2], ['rock_1', 0.6, 0.5, 1.2], ['rock_3', 0.5, 0.5, 1.1], ['fern', 3, 0.6, 1.1]],
     ruins: [['column', 0.6, 0.9, 1.2], ['column_broken', 1.2, 0.8, 1.3], ['column_fallen', 0.8, 0.8, 1.2], ['wall', 0.6, 0.9, 1.3], ['arch', 0.15, 1, 1.2], ['deadtree_0', 1, 0.8, 1.2], ['oak_0', 1, 0.8, 1.1], ['rock_1', 1.5, 0.5, 1.3], ['fern', 4, 0.6, 1.2]],
   };
   const qk = quality === 'low' ? 0.6 : quality === 'high' ? 1.15 : 1;
   const area = Math.PI * G.WORLD_R * G.WORLD_R / 1000;
-  const zoneShare = { forest: 0.32, lake: 0.15, mountains: 0.2, mushroom: 0.16, ruins: 0.17 };
+  const zoneShare = { forest: 0.26, lake: 0.15, mountains: 0.18, mushroom: 0.14, ruins: 0.14, meadow: 0.14 };
   for (const zk in flora) {
     for (const [name, dens, s0, s1] of flora[zk]) {
       const want = Math.round(dens * area * zoneShare[zk] * qk);
@@ -298,7 +343,7 @@ G.World = function (scene, quality) {
         if (p.zone !== zk || !inside(p.x, p.z, big > 2 ? -4 : 2) || Math.hypot(p.x, p.z) < 11) continue;
         if (!dry(p.x, p.z, 0.6)) continue;
         if (big && !free(p.x, p.z, big * 0.8)) continue;
-        if (this.landmarks.some(l => Math.hypot(l.x - p.x, l.z - p.z) < 9)) continue;
+        if (this.landmarks.some(l => Math.hypot(l.x - p.x, l.z - p.z) < (l.cave ? 13 : 9))) continue;
         put(name, p.x, p.z, r.range(s0, s1));
         i++;
       }
@@ -307,7 +352,7 @@ G.World = function (scene, quality) {
   // камыш и кувшинки у воды
   for (let i = 0, t = 0; i < 260 * qk && t < 20000; t++) {
     const p = rnd(); const h = G.heightAt(p.x, p.z);
-    if (h > G.WATER_Y - 0.6 && h < G.WATER_Y + 0.7 && inside(p.x, p.z)) { put('reeds', p.x, p.z, r.range(0.8, 1.4)); i++; }
+    if (h > G.WATER_Y - 0.6 && h < G.WATER_Y + 0.7 && inside(p.x, p.z) && free(p.x, p.z, 0.3)) { put('reeds', p.x, p.z, r.range(0.8, 1.4)); i++; }
   }
   for (let i = 0, t = 0; i < 120 * qk && t < 20000; t++) {
     const p = rnd(); const h = G.heightAt(p.x, p.z);
@@ -316,7 +361,7 @@ G.World = function (scene, quality) {
   placed.lily && placed.lily.forEach(l => { l.y = G.WATER_Y + 0.03; });
 
   // Ягодные кусты (еда)
-  const bushZones = { forest: 26, lake: 12, mushroom: 12, ruins: 8, mountains: 6 };
+  const bushZones = { forest: 26, lake: 12, mushroom: 12, ruins: 8, mountains: 6, meadow: 14 };
   const berryGeo = new THREE.IcosahedronGeometry(0.12, 0);
   const berryMat = new THREE.MeshStandardMaterial({ color: 0xff3a6a, emissive: 0xff2a5a, emissiveIntensity: 0.6, flatShading: true });
   const addBush = (x, z) => {
@@ -331,6 +376,83 @@ G.World = function (scene, quality) {
   this.berryIM.frustumCulled = false;
   this.bushes.forEach((bu, i) => { bu.index = i; this.setBerries(bu); });
   scene.add(this.berryIM);
+
+  // ---------- Корм под каждую диету ----------
+  const im = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, n)); m.frustumCulled = false; scene.add(m); return m; };
+  // фруктовые деревья
+  this.fruitTrees = [];
+  const fruitZones = { forest: 14, lake: 10, meadow: 16, ruins: 4 };
+  for (const zk in fruitZones) for (let i = 0, t = 0; i < fruitZones[zk] && t < 4000; t++) {
+    const p = rnd(); if (p.zone !== zk || !dry(p.x, p.z, 1) || !inside(p.x, p.z, 12) || !free(p.x, p.z, 3) || Math.hypot(p.x, p.z) < 14) continue;
+    const s = r.range(0.9, 1.25), y = G.heightAt(p.x, p.z);
+    put('fruit_tree_' + r.int(0, 1), p.x, p.z, s);
+    const fruit = [];
+    for (let k = 0; k < 5; k++) { const a = k * 1.26 + r(); fruit.push(new THREE.Vector3(p.x + Math.cos(a) * 1.9 * s, y + (3.6 + r() * 1.6) * s, p.z + Math.sin(a) * 1.9 * s)); }
+    this.fruitTrees.push({ x: p.x, z: p.z, fruit, count: 5, timer: 0 }); i++;
+  }
+  this.fruitIM = im(new THREE.IcosahedronGeometry(0.2, 1), new THREE.MeshStandardMaterial({ color: 0xffa23a, emissive: 0xff6a10, emissiveIntensity: 0.45 }), this.fruitTrees.length * 5);
+  this.fruitTrees.forEach((t, i) => { t.index = i; this.setFruit(t); });
+  // муравейники
+  this.mounds = [];
+  const moundZones = { meadow: 12, ruins: 8, forest: 8, mushroom: 4 };
+  for (const zk in moundZones) for (let i = 0, t = 0; i < moundZones[zk] && t < 3000; t++) {
+    const p = rnd(); if (p.zone !== zk || !dry(p.x, p.z, 1) || !inside(p.x, p.z, 10) || !free(p.x, p.z, 2) || Math.hypot(p.x, p.z) < 12) continue;
+    put('insect_mound', p.x, p.z, r.range(0.8, 1.3)); this.mounds.push({ x: p.x, z: p.z, bites: 4, timer: 0 }); i++;
+  }
+  // цветы с нектаром
+  this.nectar = [];
+  const nectarZones = { meadow: 40, mushroom: 14, forest: 10, lake: 6 };
+  const nectarCols = [0xff7ae0, 0xffd27f, 0x7fd8ff, 0xc68cff, 0xff8a8a];
+  for (const zk in nectarZones) for (let i = 0, t = 0; i < nectarZones[zk] && t < 4000; t++) {
+    const p = rnd(); if (p.zone !== zk || !dry(p.x, p.z, 0.8) || !inside(p.x, p.z, 8) || !free(p.x, p.z, 0.5) || Math.hypot(p.x, p.z) < 9) continue;
+    const col = r.pick(nectarCols);
+    put('nectar_flower', p.x, p.z, r.range(0.9, 1.4), { col });
+    this.nectar.push({ x: p.x, z: p.z, bites: 3, timer: 0 }); i++;
+  }
+  // рыбные места: в озере и реке
+  this.fishSpots = [];
+  for (let i = 0, t = 0; i < 26 && t < 20000; t++) {
+    const p = rnd(); const h = G.heightAt(p.x, p.z);
+    if (h > G.WATER_Y - 1.2 || h < G.WATER_Y - 9 || !inside(p.x, p.z)) continue;
+    if (this.fishSpots.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 14)) continue;
+    this.fishSpots.push({ x: p.x, z: p.z, fish: 3, timer: 0, splash: r() * 3 }); i++;
+  }
+  // берег: точки, куда звери ходят пить
+  this.shore = [];
+  for (let i = 0, t = 0; i < 160 && t < 30000; t++) {
+    const p = rnd(); const h = G.heightAt(p.x, p.z);
+    if (h < G.WATER_Y + 0.05 || h > G.WATER_Y + 0.6 || !inside(p.x, p.z)) continue;
+    if (!G.Survival.waterNear(p.x, p.z, 2.2)) continue;
+    this.shore.push({ x: p.x, z: p.z }); i++;
+  }
+  this.puddles = [];
+  // водоросли на глубине
+  for (let i = 0, t = 0; i < 90 * qk && t < 20000; t++) {
+    const p = rnd(); const h = G.heightAt(p.x, p.z);
+    if (h > G.WATER_Y - 3 || !inside(p.x, p.z)) continue;
+    put('kelp', p.x, p.z, r.range(0.8, 1.6) * Math.min(1.6, (G.WATER_Y - h) / 5), { noCollide: true }); i++;
+  }
+  // пещеры (для норных) и гнёзда на столбах (для летунов)
+  this.nests = [];
+  for (const P of G.PILLARS) {
+    const top = G.heightAt(P[0], P[1]);
+    put('nest', P[0] + r.range(-1, 1), P[1] + r.range(-1, 1), r.range(1, 1.4), { y: top });
+    for (let k = 0; k < 4; k++) { const a = k * 1.57 + r(); put(k % 2 ? 'cliff_0' : 'cliff_1', P[0] + Math.cos(a) * P[2] * 0.85, P[1] + Math.sin(a) * P[2] * 0.85, r.range(0.9, 1.3), { y: G.heightAt(P[0] + Math.cos(a) * (P[2] + 2), P[1] + Math.sin(a) * (P[2] + 2)) - 1, noCollide: true }); }
+    this.nests.push({ x: P[0], z: P[1], y: top });
+  }
+  this.landmarks.push({ name: 'Небесные столбы', zone: 'mountains', x: 64, z: -152, r: 22 });
+  this.landmarks.push({ name: 'Река', zone: 'forest', x: 15, z: -60, r: 10 });
+  // дождь
+  this.weather = { rain: 0, next: 150 + r() * 120, left: 0 };
+  const rainN = quality === 'low' ? 500 : 1100;
+  const rg = new THREE.BufferGeometry(); this.rainPos = new Float32Array(rainN * 3);
+  for (let i = 0; i < rainN; i++) { this.rainPos[i * 3] = r.range(-30, 30); this.rainPos[i * 3 + 1] = r.range(0, 30); this.rainPos[i * 3 + 2] = r.range(-30, 30); }
+  rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos.slice(), 3));
+  this.rain = new THREE.Points(rg, new THREE.PointsMaterial({ color: 0x9fc8ff, size: 0.12, transparent: true, opacity: 0, depthWrite: false }));
+  this.rain.frustumCulled = false; scene.add(this.rain);
+  this.puddleMat = new THREE.MeshStandardMaterial({ color: 0x1a3550, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  this.puddleGeo = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2);
+  this.rnd = r;
 
   // Светящиеся цветы (без моделей, мелочь)
   const flowers = [];
@@ -542,6 +664,68 @@ G.World.prototype.update = function (dt, px, pz) {
       bu.timer += dt;
       if (bu.timer > 45) { bu.timer = 0; bu.count++; this.setBerries(bu); }
     }
+  }
+  const regrow = (list, key, max, sec, cb) => { for (const o of list) if (o[key] < max) { o.timer += dt; if (o.timer > sec) { o.timer = 0; o[key]++; if (cb) cb(o); } } };
+  regrow(this.fruitTrees, 'count', 5, 50, (o) => this.setFruit(o));
+  regrow(this.mounds, 'bites', 4, 50);
+  regrow(this.nectar, 'bites', 3, 40);
+  regrow(this.fishSpots, 'fish', 3, 45);
+  // всплески рыбы рядом с игроком
+  const game = G.game;
+  if (game && game.fx) for (const f of this.fishSpots) {
+    if (f.fish <= 0 || Math.hypot(f.x - px, f.z - pz) > 45) continue;
+    f.splash -= dt;
+    if (f.splash <= 0) { f.splash = 2 + Math.random() * 4; game.fx.burst(new THREE.Vector3(f.x + (Math.random() - 0.5) * 3, G.WATER_Y + 0.1, f.z + (Math.random() - 0.5) * 3), 0xbfe8ff, 6, 2.5); }
+  }
+  this.updateWeather(dt, px, pz);
+};
+
+G.World.prototype.setFruit = function (t) {
+  const m = new THREE.Matrix4();
+  t.fruit.forEach((p, k) => { const s = k < t.count ? 1 : 0; m.makeScale(s, s, s); m.setPosition(p); this.fruitIM.setMatrixAt(t.index * 5 + k, m); });
+  this.fruitIM.instanceMatrix.needsUpdate = true;
+};
+
+// Дождь раз в несколько минут; после него остаются лужи, из которых можно пить.
+G.World.prototype.updateWeather = function (dt, px, pz) {
+  const W = this.weather, game = G.game;
+  if (W.left > 0) {
+    W.left -= dt;
+    W.rain = Math.min(1, W.rain + dt * 0.3);
+    if (W.left <= 0) W.next = 180 + Math.random() * 120;
+    // лужи появляются вокруг игрока
+    W.pT = (W.pT || 0) - dt;
+    if (W.pT <= 0 && this.puddles.length < 14) {
+      W.pT = 3;
+      for (let t = 0; t < 12; t++) {
+        const a = Math.random() * 6.28, d = 6 + Math.random() * 30, x = px + Math.cos(a) * d, z = pz + Math.sin(a) * d;
+        const h = G.heightAt(x, z);
+        if (h < G.WATER_Y + 0.5 || Math.abs(G.heightAt(x + 1.5, z) - h) > 0.35 || Math.abs(G.heightAt(x, z + 1.5) - h) > 0.35) continue;
+        if (this.puddles.some(p => Math.hypot(p.x - x, p.z - z) < 6)) continue;
+        const mesh = new THREE.Mesh(this.puddleGeo, this.puddleMat); mesh.position.set(x, h + 0.04, z); mesh.scale.setScalar(0.01); this.scene.add(mesh);
+        const pd = { x, z, r: 0.01, max: 1.2 + Math.random() * 1.4, mesh }; this.puddles.push(pd); this.shore.push(pd); break;
+      }
+    }
+  } else {
+    W.rain = Math.max(0, W.rain - dt * 0.25);
+    W.next -= dt;
+    if (W.next <= 0) { W.left = 60 + Math.random() * 30; if (game && game.ui) game.ui.toast('Начинается дождь. После него останутся лужи — из них можно пить.', 'info', 4); }
+  }
+  for (let i = this.puddles.length - 1; i >= 0; i--) {
+    const p = this.puddles[i];
+    p.r = W.left > 0 ? Math.min(p.max, p.r + dt * 0.3) : p.r - dt * 0.012;
+    p.mesh.scale.set(Math.max(0.01, p.r), 1, Math.max(0.01, p.r * 0.8));
+    if (p.r <= 0.05 && W.left <= 0) { this.scene.remove(p.mesh); this.puddles.splice(i, 1); const k = this.shore.indexOf(p); if (k >= 0) this.shore.splice(k, 1); }
+  }
+  this.rain.visible = W.rain > 0.01;
+  if (this.rain.visible) {
+    this.rain.material.opacity = W.rain * 0.6;
+    const a = this.rain.geometry.attributes.position.array, b = this.rainPos, y0 = Math.max(G.heightAt(px, pz), G.WATER_Y);
+    for (let i = 0; i < a.length; i += 3) {
+      b[i + 1] -= dt * 22; if (b[i + 1] < 0) b[i + 1] += 30;
+      a[i] = px + b[i]; a[i + 1] = y0 + b[i + 1]; a[i + 2] = pz + b[i + 2];
+    }
+    this.rain.geometry.attributes.position.needsUpdate = true;
   }
 };
 
