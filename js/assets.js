@@ -66,7 +66,7 @@ G.Assets = {
     const [sn, sr, sa, mn, mr, hn] = await Promise.all([get('scales_normal.jpg', false, 3), get('scales_rough.jpg', false, 3), get('scales_ao.jpg', true, 3), get('membrane_normal.jpg', false, 2), get('membrane_rough.jpg', false, 2), get('horn_normal.jpg', false, 2)]);
     const sc = this.skins.scales;
     if (sc && sn) { sc.normalMap = sn; sc.normalScale = new THREE.Vector2(1.2, 1.2); if (sr) { sc.roughnessMap = sr; sc.roughness = 0.9; } if (sa) sc.map = sa; sc.needsUpdate = true; }
-    this.surf = { membraneN: mn, membraneR: mr, hornN: hn, feather: G.featherCard() };
+    this.surf = { membraneN: mn, membraneR: mr, hornN: hn, feather: G.featherCard(), veins: G.membraneVeins() };
   },
 
   indexParts(root) {
@@ -256,6 +256,26 @@ G.featherCard = function () {
   map.encoding = THREE.sRGBEncoding; map.flipY = false; normal.flipY = false; map.anisotropy = normal.anisotropy = 4;
   return { map, normal };
 };
+// Сосуды и морщинки перепонки (идея из прогона бесплатных моделей, переписано под игру): ветвящиеся жилки
+// на светлой коже, бесшовно по краям, чтобы текстура повторялась по крылу.
+G.membraneVeins = function () {
+  const S = 512, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const x = cv.getContext('2d'); let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
+  const seg = (ax, ay, bx, by, w, a) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { x.beginPath(); x.moveTo(ax + ox, ay + oy); x.lineTo(bx + ox, by + oy); x.lineWidth = w; x.strokeStyle = 'rgba(70,40,40,' + a + ')'; x.stroke(); } };
+  x.lineCap = 'round';
+  const vein = (px, py, ang, w, len, depth) => {
+    for (let i = 0; i < len && w > 0.4; i++) {
+      const nx = px + Math.cos(ang) * 6, ny = py + Math.sin(ang) * 6;
+      seg(px, py, nx, ny, w, 0.5); px = nx; py = ny; ang += (rnd() - 0.5) * 0.35; w *= 0.985;
+      if (depth < 3 && rnd() < 0.07) vein(px, py, ang + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.6), w * 0.6, len * 0.6, depth + 1);
+    }
+  };
+  for (let i = 0; i < 7; i++) vein(rnd() * S, rnd() * S, rnd() * Math.PI * 2, 2.6 + rnd() * 1.4, 60 + rnd() * 50, 0);
+  for (let i = 0; i < 140; i++) { const px = rnd() * S, py = rnd() * S, a = rnd() * Math.PI; seg(px, py, px + Math.cos(a) * 14, py + Math.sin(a) * 14, 0.8, 0.12); } // мелкие складки кожи
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
+  return t;
+};
 G.makeTinter = function (p) {
   const A = G.Assets;
   const mats = [];
@@ -286,7 +306,7 @@ G.makeTinter = function (p) {
         // тонкая перепонка просвечивает и рвётся при травме крыла
         m.transparent = true; m.opacity = n.indexOf('ghost') >= 0 ? 0.45 : n.indexOf('crystal') >= 0 ? 0.65 : 0.8; m.depthWrite = false;
         if (m.emissive) m.emissive = sc.clone().multiplyScalar(n.indexOf('ghost') >= 0 || n.indexOf('crystal') >= 0 ? 0.6 : 0.2);
-        const sf = A.surf || {}; if (sf.membraneN) { m.normalMap = sf.membraneN; m.normalScale = new THREE.Vector2(0.8, 0.8); } if (sf.membraneR) { m.roughnessMap = sf.membraneR; m.roughness = 0.85; }
+        const sf = A.surf || {}; if (sf.membraneN) { m.normalMap = sf.membraneN; m.normalScale = new THREE.Vector2(0.8, 0.8); } if (sf.membraneR) { m.roughnessMap = sf.membraneR; m.roughness = 0.85; } if (sf.veins && n.indexOf('crystal') < 0 && n.indexOf('ghost') < 0) m.map = sf.veins;
         G.patchWingTear(m);
       }
       m.color.multiply(sc.convertSRGBToLinear());
