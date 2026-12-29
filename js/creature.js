@@ -219,7 +219,7 @@ C.useAbility = function (id) {
     }
     case 'fly':
       this.buff.fly = this.isPlayer ? P.dur : 6 + this.wild.r() * 9;
-      this.vel.y = 8; this.onGround = false; this.diveT = 0;
+      this.vel.y = 8; this.onGround = false; this.diveT = 0; this.takeoffT = 0.8; G.wingDust(this, 16);
       fx.burst(this.pos.clone(), a.color, 16, 4); fx.ring(this.pos, a.color, 3);
       if (this.isPlayer && !this.game.flyHint) { this.game.flyHint = true; this.game.ui.toast('Полёт: ' + G.keyName(G.Input.bindings.jump) + ' — выше, ' + G.keyName(G.Input.bindings.sneak) + ' — ниже, ' + G.keyName(G.Input.bindings.sprint) + ' — быстрее (тратит выносливость), атака — пикирование. Нажми способность ещё раз, чтобы приземлиться.', 'info', 6); }
       break;
@@ -416,6 +416,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     }
     this.pos.y = fl; this.vel.y = Math.max(0, this.vel.y); this.onGround = true;
     if (wasAir && vyBefore < -6) this.anim.land = Math.min(1, -vyBefore / 16);
+    if (wasAir && this._flewT > 0) { this.anim.land = Math.max(this.anim.land, 0.75); this._flewT = 0; G.wingDust(this, 12); }
     if (flying && this.isPlayer && wantDir.y < 0) this.endFlight();
   } else this.onGround = this.pos.y - fl < 0.05;
   if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, this.rig.radius * 0.8, this.p.size);
@@ -448,6 +449,10 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   // действие и бездействие
   if (this.act) { this.act.t += dt / this.act.dur; if (this.act.t >= 1) this.act = null; }
   if (this.anim.land > 0) this.anim.land = Math.max(0, this.anim.land - dt * 3);
+  if (this.takeoffT > 0) this.takeoffT -= dt;
+  this._flewT = flying ? 1.2 : Math.max(0, (this._flewT || 0) - dt);
+  if ((this._babyT = (this._babyT || 0) - dt) <= 0) { this._babyT = 1; this._nearBaby = !(this.wild && this.wild.isBaby) && (this.isPlayer || (this.wild && this.wild.isFriend)) && this.game.wilds.some(w => w.wild && w.wild.isBaby && w.wild.isFriend && !w.dead && w.pos.distanceTo(this.pos) < 3.5); }
+  const W = this.wild, alert = W ? ['flee', 'attack', 'hunt'].indexOf(W.state) >= 0 || W.hostile : this.attackT > 0;
   const still = this.moveAmount < 0.08 && this.onGround && !this.act && this.status.sleep <= 0;
   if (!still) { this.anim.idleT = 0; if (this.idleAct && this.moveAmount > 0.15) this.idleAct = null; }
   else if (!this.idleAct) {
@@ -467,8 +472,11 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
     air: !this.onGround && !this.diving, glide: flying && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
     act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0,
-    happy: this.wild && this.wild.isFriend, spd: hs,
+    happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
+    takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
+    wingHurt: this.injury && this.injury.type === 'wing', sprint: this.sprintWant && !this.exhausted && this.stam > 0,
   }, dt);
+  G.wingFx(this);
 
   // визуальные эффекты состояний
   if (this.flashT > 0) { this.flashT -= dt; G.rigFlash(this.rig, 0xffffff, this.flashT > 0 ? 1.4 : 0); }

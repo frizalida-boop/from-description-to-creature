@@ -61,6 +61,14 @@ G.Audio = {
       case 'warn': this.tone(200, 0.2, 'square', 0.06, 0.9); break;
     }
   },
+  // Взмахи крыльев: перья шуршат, перепонки хлопают, насекомые жужжат; свист в пике.
+  wing(kind, vol, size) {
+    const v = vol || 0.5, sz = Math.max(0.4, size || 1);
+    if (kind === 'insect') this.tone(150 / Math.sqrt(sz), 0.3, 'sawtooth', 0.025 * v, 1.05);
+    else if (kind === 'membrane') { this.noise(0.16, 0.13 * v, 420 / Math.sqrt(sz)); this.tone(85 / Math.sqrt(sz), 0.12, 'sine', 0.09 * v, 0.6); }
+    else if (kind === 'whoosh') this.noise(0.9, 0.12 * v, 2600);
+    else this.noise(0.13, 0.09 * v, 1500 / Math.sqrt(sz));
+  },
   // Тихий фон леса: гул и редкие «птичьи» трели.
   startAmbient() {
     if (!this.ensure() || this.ambientOn) return;

@@ -147,6 +147,17 @@ G.Assets = {
 };
 
 // Перекраска материалов модели под паспорт (цвета, текстура кожи, свечение).
+// Дыры в перепонке при травме: шум по координатам детали, управляется m.userData.tear.value.
+G.patchWingTear = function (m) {
+  const tear = m.userData.tear = { value: 0 }, prev = m.onBeforeCompile;
+  m.onBeforeCompile = function (sh, r) {
+    if (prev) prev.call(this, sh, r);
+    sh.uniforms.uTear = tear;
+    sh.vertexShader = 'varying vec3 vTearP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTearP = position;');
+    sh.fragmentShader = 'uniform float uTear;\nvarying vec3 vTearP;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if (uTear > 0.0) { vec3 q = floor(vTearP * 9.0); float h = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453); if (h < uTear * 0.4) discard; }');
+  };
+  m.customProgramCacheKey = function () { return 'wingtear'; };
+};
 G.makeTinter = function (p) {
   const A = G.Assets;
   const mats = [];
@@ -166,7 +177,13 @@ G.makeTinter = function (p) {
     if (role === 'secondary' && m.color) {
       // перепонка крыла: темнее и ближе к основному цвету, а не яркая пластина
       const sc = new THREE.Color(p.colors.secondary);
-      if (n.indexOf('membrane') >= 0) { sc.lerp(new THREE.Color(p.colors.primary), 0.55).multiplyScalar(0.6); m.side = THREE.DoubleSide; }
+      if (n.indexOf('membrane') >= 0) {
+        sc.lerp(new THREE.Color(p.colors.primary), 0.55).multiplyScalar(0.6); m.side = THREE.DoubleSide;
+        // тонкая перепонка просвечивает и рвётся при травме крыла
+        m.transparent = true; m.opacity = 0.8; m.depthWrite = false;
+        if (m.emissive) m.emissive = sc.clone().multiplyScalar(0.2);
+        G.patchWingTear(m);
+      }
       m.color.multiply(sc.convertSRGBToLinear());
     }
     if (m.emissive) {
@@ -252,7 +269,7 @@ G.buildModelFromParts = function (p) {
   if (tail && bs.tail) { const piv = at(body, bs.tail); piv.add(cloneOf(tail)); rig.tails.push(piv); }
   const wings = get('wings', sel.wings);
   if (wings && bs.wings) {
-    [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; rig.wings.push(piv); });
+    [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; piv.userData.sizeK = p.size; G.skinBoltWing(piv, sel.wings); rig.wings.push(piv); });
   }
   if (G.applyCustomPlace) G.applyCustomPlace(p, rig, { tails: rig.tails, wings: rig.wings, horns: rig.hornJ || [], ears: rig.ears, legs: rig.legs.map(l => l.pivot), mane: rig.maneJ || [], back: rig.backJ || [], fangs: rig.fangJ || [] });
   body.traverse(o => { if (/^seg__\d+__u\d+$/.test(o.name)) rig.segments.push(o); });
@@ -322,7 +339,7 @@ G.buildNpcModel = function (p) {
     group.updateMatrixWorld(true);
     const bb = new THREE.Box3(); inst.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
     const bodyLen = Math.max(0.2, bb.getSize(new THREE.Vector3()).z);
-    [-1, 1].forEach(sd => { const w = partClone('wings', sel.wings); if (!w) return; const wx = new THREE.Box3().setFromObject(w).getSize(new THREE.Vector3()).x || 1; w.scale.setScalar(G.clamp(1.1 * bodyLen / wx, 0.4, 4)); const m = mount(socks.wings); const piv = new THREE.Group(); m.add(piv); if (sd < 0) w.scale.x *= -1; piv.add(w); piv.userData.side = sd; rig.wings.push(piv); });
+    [-1, 1].forEach(sd => { const w = partClone('wings', sel.wings); if (!w) return; const wx = new THREE.Box3().setFromObject(w).getSize(new THREE.Vector3()).x || 1; w.scale.setScalar(G.clamp(1.1 * bodyLen / wx, 0.4, 4)); const m = mount(socks.wings); const piv = new THREE.Group(); m.add(piv); if (sd < 0) w.scale.x *= -1; piv.add(w); piv.userData.side = sd; piv.userData.sizeK = p.size; G.skinBoltWing(piv, sel.wings); rig.wings.push(piv); });
   }
   if (p.glow || p.element === 'fire') {
     const sm = new THREE.SpriteMaterial({ map: G.glowTexture(), color: p.element === 'fire' ? 0xff8a3a : p.colors.secondary, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45 });
@@ -431,9 +448,217 @@ G.hopCycle = function (st, SM, A, air, dt) {
   if (u < fa) { const arc = Math.sin(u / fa * Math.PI); return { arc: arc * A, air: arc > 0.08, crouch: 0, pitch: -Math.cos(u / fa * Math.PI) * 0.18 * A }; }
   return { arc: 0, air: false, crouch: Math.sin((u - fa) / (1 - fa) * Math.PI) * 0.22 * A, pitch: 0 };
 };
-// Приставные крылья (детали): в покое сложены вдоль тела, в полёте — взмахи с быстрым ударом вниз.
+// ---------- Крыло с суставами: плечо, локоть, кисть ----------
+// Размах и суставы деталей крыльев (как в tools/make_parts.py).
+G.WING_JOINTS = {
+  feathered: { kind: 'bird', span: 0.9 }, angel: { kind: 'bird', span: 1.35 },
+  leather: { kind: 'membrane', span: 0.75 }, drake: { kind: 'membrane', span: 1.15 }, tattered: { kind: 'membrane', span: 1.05 },
+};
+G._wingSkinCache = {};
+// Превращает жёсткую деталь крыла в крыло со скелетом: кости root → плечо → локоть → кисть → (передние и задние пальцы).
+G.skinBoltWing = function (piv, id) {
+  const J = G.WING_JOINTS[id], w = piv.children[0];
+  if (!J || !w) return false;
+  const s = J.span, bird = J.kind === 'bird';
+  const wy = (x) => 0.07 * Math.sin(Math.min(1, x / s) * Math.PI * 0.85);
+  const sh = bird ? [0.06, 0, 0] : [0.05, 0, 0];
+  const el = bird ? [s * 0.3, wy(s * 0.3), 0.03] : [s * 0.3, 0.1, 0.05];
+  const wr = bird ? [s * 0.58, wy(s * 0.58), 0.06] : [s * 0.5, 0.15, 0.07];
+  let cache = G._wingSkinCache[id];
+  const meshes = []; w.traverse(o => { if (o.isMesh) meshes.push(o); });
+  if (!cache) {
+    w.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(w.matrixWorld).invert(), m4 = new THREE.Matrix4();
+    const sm = (a, b, x) => { const k = G.clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+    cache = meshes.map((m) => {
+      const g = m.geometry.clone();
+      g.applyMatrix4(m4.multiplyMatrices(inv, m.matrixWorld));
+      const P = g.attributes.position, n = P.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+      const bz = 0.07 * s;
+      for (let i = 0; i < n; i++) {
+        const x = P.getX(i), z = P.getZ(i);
+        // 0 root, 1 плечо, 2 локоть, 3 кисть, 4 передние пальцы, 5 задние пальцы
+        const W = [0, 0, 0, 0, 0, 0];
+        const kE = sm(el[0] - bz, el[0] + bz, x), kW = sm(wr[0] - bz, wr[0] + bz * 0.7, x);
+        let wS = 1 - kE, wE = kE * (1 - kW), wH = kW;
+        // перепонка у бока держится за тело
+        if (!bird) { const kb = (1 - sm(0.04, 0.3 * s, x)) * sm(0.05 * s, 0.3 * s, -z); W[0] = kb; wS *= 1 - kb; wE *= 1 - kb; wH *= 1 - kb; }
+        W[1] = wS; W[2] = wE;
+        if (bird) { const ft = sm(wr[0] + (s - wr[0]) * 0.5, s * 0.97, x); W[3] = wH * (1 - ft); W[4] = wH * ft; const fb = sm(0.02 * s, 0.1 * s, el[2] - z); W[5] = wE * fb; W[2] = wE * (1 - fb); }
+        else {
+          const dx = x - wr[0], dz = z - wr[2], a = Math.atan2(dx, -dz), kA = sm(0.85, 1.55, a), near = sm(0.02, 0.12 * s, Math.hypot(dx, dz));
+          W[3] = wH * (1 - near); W[4] = wH * near * kA; W[5] = wH * near * (1 - kA);
+        }
+        const idx = [0, 1, 2, 3, 4, 5].sort((a, b) => W[b] - W[a]).slice(0, 4);
+        let sum = 0; idx.forEach(k => { sum += W[k]; });
+        idx.forEach((k, j) => { si[i * 4 + j] = k; sw[i * 4 + j] = sum > 0 ? W[k] / sum : (j ? 0 : 1); });
+      }
+      g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+      g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+      g.computeBoundingSphere();
+      return g;
+    });
+    G._wingSkinCache[id] = cache;
+  }
+  const bone = (parent, pos) => { const b = new THREE.Bone(); b.position.set(pos[0], pos[1], pos[2]); if (parent) parent.add(b); return b; };
+  const root = bone(null, [0, 0, 0]);
+  const bS = bone(root, sh), bE = bone(bS, [el[0] - sh[0], el[1] - sh[1], el[2] - sh[2]]), bW = bone(bE, [wr[0] - el[0], wr[1] - el[1], wr[2] - el[2]]);
+  // у птиц кость B держит маховые предплечья: при складывании они лежат вдоль тела, а не торчат вбок
+  const bA = bone(bW, [0, 0, 0]), bB = bird ? bone(bS, [el[0] - sh[0], el[1] - sh[1], el[2] - sh[2]]) : bone(bW, [0, 0, 0]);
+  const bones = [root, bS, bE, bW, bA, bB];
+  meshes.forEach((m, i) => { m.parent.remove(m); });
+  w.add(root);
+  w.updateMatrixWorld(true);
+  const skel = new THREE.Skeleton(bones);
+  meshes.forEach((m, i) => {
+    const sk = new THREE.SkinnedMesh(cache[i], m.material);
+    sk.castShadow = m.castShadow; sk.frustumCulled = false; sk.name = m.name;
+    w.add(sk); sk.updateMatrixWorld(true); sk.bind(skel, sk.matrixWorld.clone());
+  });
+  piv.userData.wb = { S: bS, E: bE, W: bW, A: bA, B: bB, kind: J.kind };
+  return true;
+};
+
+// Поза крыла (правое крыло): [x, y, z] для плеча, локтя, кисти и двух веток пальцев.
+// y > 0 — назад (складывание), z > 0 — вверх, x — поворот кромки (угол атаки).
+G.WING_FOLD = {
+  bird: { S: [0.08, 1.4, -0.25], E: [0, -2.55, 0], W: [0, 2.6, 0], A: [0, 0, 0], B: [0, 0, 0] },
+  membrane: { S: [-0.95, 1.3, -0.5], E: [0, -2.4, 0], W: [0, 2.3, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
+  membraneNpc: { S: [0.3, 1.3, -0.15], E: [0, -2.4, 0], W: [0, 2.3, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
+};
+G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
+  const bird = kind === 'bird', F = G.WING_FOLD[kind];
+  const flying = s.fly, airborne = s.air || s.fly;
+  const T = { S: [0, 0, 0], E: [0, 0, 0], W: [0, 0, 0], A: [0, 0, 0], B: [0, 0, 0] };
+  const set = (k, x, y, z) => { T[k][0] = x; T[k][1] = y; T[k][2] = z; };
+  const lerpF = (k, kk, x, y, z) => set(kk, F[kk][0] * (1 - k) + x * k, F[kk][1] * (1 - k) + y * k, F[kk][2] * (1 - k) + z * k);
+  let rate = 7;
+  st.kind = bird ? 'bird' : 'membrane';
+  const freq = (bird ? 3.4 : 2.4) / Math.sqrt(Math.max(0.5, sizeK || 1));
+  const diving = flying && (s.vy || 0) < -6;
+  if (flying && diving) {
+    // пикирование: крылья прижаты, кисти назад, кончики дрожат от ветра
+    const tr = Math.sin(t * 31) * 0.04;
+    set('S', 0.05, 1.05, 0.12 + tr); set('E', 0, -1.35, 0); set('W', 0, 1.45, tr); set('A', 0, bird ? 0 : 0.6, 0); set('B', 0, 0, 0);
+    st.bob = 0; rate = 6;
+  } else if (flying && !s.glide) {
+    // взмах: вниз — крыло прямое, кромка опущена; вверх — локоть и кисть сгибаются, перья/пальцы тянутся следом
+    const takeoff = !!s.takeoff, climb = takeoff || (s.vy || 0) > 1;
+    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1);
+    const prev = st.fp || 0;
+    st.fp = (prev + dt * fq) % 1;
+    if (st.fp < prev) st.beats = (st.beats || 0) + 1;
+    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
+    const d = u < down ? u / down : 0, up = u >= down ? (u - down) / (1 - down) : 0;
+    const ease = (k) => k * k * (3 - 2 * k);
+    const ang = u < down ? 1 - 2 * ease(d) : -1 + 2 * ease(up);             // 1 вверху, −1 внизу
+    const bend = u >= down ? Math.sin(up * Math.PI) : 0;                    // сгиб на подъёме
+    const lagA = Math.sin((u - 0.12) * Math.PI * 2);                        // кончик отстаёт
+    const hurt = s.wingHurt ? 0.6 : 1;
+    set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend, (ang * amp + 0.1) * hurt);
+    set('E', 0, -(bird ? 0.75 : 0.55) * bend, -0.1 * bend);
+    set('W', 0, (bird ? 0.95 : 0.6) * bend, -lagA * (bird ? 0.3 : 0.18));
+    // маховые раскрываются «пальцами» на взмахе вниз и сходятся на подъёме
+    set('A', bird ? 0.2 * (1 - bend) : 0, bird ? -0.1 * (1 - bend) : 0.35 * bend, bird ? 0.12 * (1 - bend) - lagA * 0.15 : 0); set('B', 0, bird ? 0 : 0.15 * bend, 0);
+    st.bob = -ang;
+    rate = 22;
+  } else if (flying && s.glide) {
+    // парение: крылья раскрыты, кончики изогнуты и дрожат, крен в повороте
+    const gust = Math.sin(t * 2.3) * 0.04 + Math.sin(t * 5.1 + sd) * 0.025;
+    const bank = G.clamp(-(s.turn || 0) * 0.35, -0.5, 0.5) * sd;
+    set('S', 0.04, -0.06, 0.14 + bank + gust); set('E', 0, 0.04, -0.04); set('W', 0, 0.1, -0.06 + gust * 1.5);
+    set('A', bird ? 0.25 : 0, bird ? -0.12 : 0, bird ? 0.2 + gust * 2 : 0); set('B', 0, 0, 0);
+    st.bob = 0; rate = 5;
+  } else if (airborne) {
+    // прыжок без полёта: крылья приоткрыты для равновесия
+    set('S', 0.05, 0.45, 0.45 + Math.sin(t * 16) * 0.35); set('E', 0, -0.6, 0); set('W', 0, 0.7, 0); rate = 12;
+  } else {
+    const display = s.act === 'cast' || s.act === 'roar' || s.act === 'takeoff' || s.act === 'call';
+    const shakeOn = s.idle === 'shake';
+    const shake = shakeOn ? Math.sin(t * 38) * 0.25 : 0;
+    const stretch = s.idle === 'stretch' ? Math.sin(Math.min(1, (s.idleK || 0) * 1.4) * Math.PI) : 0;
+    const brake = Math.min(1, (s.land || 0) * 2);
+    const breathe = Math.sin(t * 1.6) * 0.03;
+    if (display || brake > 0.05) {
+      // раскрыть крылья: показ при зове и рыке, торможение при посадке
+      const k = Math.max(display ? 1 : 0, brake);
+      lerpF(k, 'S', 0.1, -0.25, 0.75 + Math.sin(t * 7) * 0.08); lerpF(k, 'E', 0, -0.05, 0); lerpF(k, 'W', 0, 0.1, 0);
+      lerpF(k, 'A', 0, 0, 0); lerpF(k, 'B', 0, 0, 0);
+      rate = 9;
+    } else if (s.shield) {
+      // накрыть детёнышей: крылья опущены шатром вокруг тела
+      lerpF(0.7, 'S', 0.35, 0.35, -0.75 + breathe); lerpF(0.7, 'E', 0, -0.6, 0); lerpF(0.7, 'W', 0, 0.5, 0); lerpF(0.7, 'A', 0, 0, 0); lerpF(0.7, 'B', 0, 0, 0);
+      rate = 4;
+    } else if (s.alert || shakeOn) {
+      // насторожен, зол или отряхивается: крылья приоткрыты
+      const k = shakeOn ? 0.45 : 0.35;
+      lerpF(k, 'S', 0.1, -0.1, 0.55 + shake + breathe); lerpF(k, 'E', 0, -0.2, 0); lerpF(k, 'W', 0, 0.3, 0); lerpF(k, 'A', 0, 0, 0); lerpF(k, 'B', 0, 0, 0);
+      rate = shakeOn ? 25 : 8;
+    } else {
+      set('S', F.S[0], F.S[1] - stretch * 1.1, F.S[2] + breathe + stretch * 0.9);
+      set('E', F.E[0], F.E[1] + stretch * 2.2, F.E[2]); set('W', F.W[0], F.W[1] - stretch * 2.3, F.W[2]);
+      set('A', F.A[0], F.A[1] * (1 - stretch), 0); set('B', F.B[0], F.B[1] * (1 - stretch), 0);
+      // перепончатые на земле опираются на сложенные крылья, как летучие мыши
+      if (!bird && s.wingWalk && (s.move || 0) > 0.15) {
+        const ph = Math.sin((s.phase || 0) + (sd > 0 ? 0 : Math.PI));
+        T.S[1] -= 0.45; T.S[2] -= 0.35 + 0.3 * Math.max(0, ph); T.E[1] += 0.35; T.W[1] -= 0.2;
+        rate = 14;
+      } else rate = 6;
+    }
+    // повреждённое крыло висит и не складывается до конца
+    if (s.wingHurt) { T.S[2] -= 0.35; T.S[1] *= 0.75; T.W[1] *= 0.7; T.S[0] += 0.3; }
+    st.bob = 0;
+  }
+  if (bird) { const folded = !s.fly && !s.air && T.E[1] < -1.5; if (!folded) T.B = T.E.slice(); }
+  if (!st.cur) st.cur = JSON.parse(JSON.stringify(F));
+  const k = 1 - Math.exp(-rate * dt);
+  for (const key in T) for (let i = 0; i < 3; i++) st.cur[key][i] += (T[key][i] - st.cur[key][i]) * k;
+  return st.cur;
+};
+G.applyWingBones = function (wb, P) {
+  const r = (b, v) => b.rotation.set(v[0], v[1], v[2], 'YZX');
+  r(wb.S, P.S); r(wb.E, P.E); r(wb.W, P.W); r(wb.A, P.A); r(wb.B, P.B);
+};
+// Состояние крыльев существа (для звуков и пыли).
+G.wingState = function (rig) { return rig.wings && rig.wings[0] ? rig.wings[0].userData.ws : rig.st && rig.st.wings ? rig.st.wings.r : null; };
+// Пыль и листья от взмахов у земли.
+G.wingDust = function (c, n) {
+  if (!c.game || !c.game.fx || !G.wingState(c.rig) && !(c.rig.bones && c.rig.bones.wing_l_0) && !c.rig.wings.length) return;
+  const gy = G.heightAt(c.pos.x, c.pos.z);
+  if (c.pos.y - gy > 3.5 || c.diving) return;
+  const p = new THREE.Vector3(c.pos.x, gy + 0.15, c.pos.z), k = Math.sqrt(c.p.size || 1);
+  c.game.fx.burst(p, 0xc2a77e, Math.round(n * k), 3 * k);
+  if (Math.random() < 0.6) c.game.fx.burst(p, 0x6f9a42, Math.round(n * 0.4), 2.5 * k);
+};
+// Звуки взмахов (свои у перьев, перепонок и насекомых), свист в пике, пыль у земли.
+G.wingFx = function (c) {
+  const hurt = !!(c.injury && c.injury.type === 'wing');
+  if (c._wTear !== hurt) { c._wTear = hurt; (c.rig.mats || []).forEach(m => { if (m.userData && m.userData.tear) m.userData.tear.value = hurt ? 1 : 0; }); }
+  const ws = G.wingState(c.rig); if (!ws || !c.game) return;
+  const pl = c.game.player, d = pl && pl !== c ? c.pos.distanceTo(pl.pos) : 0;
+  const beats = ws.beats || 0;
+  if (beats === ws.seen) { /* без нового взмаха */ }
+  else {
+    ws.seen = beats;
+    if (d < 20 && G.Audio && G.Audio.wing) G.Audio.wing(ws.kind || 'bird', (c.isPlayer ? 1 : 0.5 * (1 - d / 20)) * G.clamp(Math.sqrt(c.p.size), 0.5, 1.6), c.p.size);
+    if (c.takeoffT > 0 || Math.random() < 0.5) G.wingDust(c, 5);
+  }
+  const dive = c.buff && c.buff.fly > 0 && c.vel.y < -6;
+  if (dive && !c._whoosh && d < 25 && G.Audio && G.Audio.wing) G.Audio.wing('whoosh', c.isPlayer ? 1 : 0.5 * (1 - d / 25));
+  c._whoosh = dive;
+};
+
+// Приставные крылья (детали): с суставами — складываются как настоящие, без — поворотом целиком.
 G.animBoltWing = function (w, s, t, dt, body) {
-  const sd = w.userData.side, st = w.userData.ws || (w.userData.ws = { fo: 1, fp: Math.random(), bs: w.scale.x });
+  const sd = w.userData.side, st = w.userData.ws || (w.userData.ws = { fo: 1, fp: 0, bs: w.scale.x });
+  if (w.userData.wb) {
+    s.wingWalk = body === 'quadruped';
+    const P = G.wingPose(st, s, t, dt, w.userData.wb.kind, sd, w.userData.sizeK);
+    G.applyWingBones(w.userData.wb, P);
+    w.userData.wb.A.scale.setScalar(s.wingHurt && w.userData.wb.kind === 'bird' ? 0.55 : 1);
+    w.rotation.set(0, 0, 0);
+    return;
+  }
   w.rotation.order = 'YZX';
   const flying = s.air || s.glide || s.fly;
   const open = flying || s.act === 'cast' || s.act === 'roar' || s.act === 'takeoff';
@@ -442,11 +667,14 @@ G.animBoltWing = function (w, s, t, dt, body) {
   let flap = 0, sweep = 0;
   if (body === 'insect') {
     flap = flying ? Math.sin(t * 38) * 0.6 : Math.sin(t * 1.1) * 0.08;
+    st.kind = 'insect'; if (flying && (st.bt = (st.bt || 0) + dt) > 0.32) { st.bt = 0; st.beats = (st.beats || 0) + 1; }
     w.rotation.z = sd * flap * (1 - fo * 0.5); w.rotation.y = sd * 1.25 * fo; w.scale.x = st.bs;
     return;
   }
   if (flying && !s.glide) {
-    st.fp = (st.fp + dt * (s.fly && (s.vy || 0) < 1 ? 2.6 : 3.8)) % 1;
+    const fp0 = st.fp; st.kind = 'bird';
+    st.fp = (st.fp + dt * (s.fly && (s.vy || 0) < 1 ? 2.6 : 3.8) * (s.takeoff ? 1.6 : 1)) % 1;
+    if (st.fp < fp0) st.beats = (st.beats || 0) + 1;
     const u = st.fp, down = 0.42;
     flap = (u < down ? 1 - 2 * G.smooth01(u / down) : -1 + 2 * G.smooth01((u - down) / (1 - down))) * 0.85;
     sweep = u >= down ? Math.sin((u - down) / (1 - down) * Math.PI) * 0.35 : 0;
@@ -455,7 +683,7 @@ G.animBoltWing = function (w, s, t, dt, body) {
   const breathe = Math.sin(t * 1.6) * 0.02;
   w.rotation.z = sd * (flap * (1 - fo) + (-0.22 + breathe) * fo);
   w.rotation.y = sd * (1.4 * fo + sweep * (1 - fo));
-  w.scale.x = st.bs * (1 - 0.42 * fo);
+  w.scale.x = st.bs * (1 - 0.2 * fo);
 };
 
 G.animateSkinned = function (rig, s, dt) {  const B = rig.bones, a = s.axes || {}, mv = s.move || 0, t = s.time || 0, st = rig.st;
@@ -603,32 +831,19 @@ G.animateSkinned = function (rig, s, dt) {  const B = rig.bones, a = s.axes || {
     pose(B.arm_r_1, -(0.25 + 0.45 * A) + Math.max(0, -gl.n) * 0.3 * A, 0, 0);
   }
   // ---------- птицы и крылатые: цикл взмаха (вниз быстро, вверх со складыванием кисти)
-  if (B.wing_l_0) {
-    const flying = s.air || s.glide || s.fly;
-    const open = flying || s.act === 'cast' || s.act === 'roar' || s.act === 'takeoff';
-    st.fold = G.damp(st.fold === undefined ? 1 : st.fold, open ? 0 : 1, 6, dt);
-    const fo = st.fold;
-    let w0 = 0, w1 = 0, w2 = 0, fold1 = 0;
-    if (flying && !s.glide) {
-      const fq = s.fly && (s.vy || 0) < 1 ? 3.2 : 4.6;
-      st.fp = ((st.fp || 0) + dt * fq) % 1;
-      const u = st.fp, down = 0.42;
-      const ang = u < down ? 1 - 2 * G.smooth01(u / down) : -1 + 2 * G.smooth01((u - down) / (1 - down));
-      const lag = (o) => { const uu = (u - o + 1) % 1; return uu < down ? 1 - 2 * G.smooth01(uu / down) : -1 + 2 * G.smooth01((uu - down) / (1 - down)); };
-      w0 = ang * 0.75; w1 = lag(0.07) * 0.35; w2 = lag(0.14) * 0.3;
-      fold1 = u >= down ? Math.sin((u - down) / (1 - down) * Math.PI) * 0.55 : 0;
-      rig.bodyG.position.y += -ang * legL * 0.06;
-    } else if (s.glide) { w0 = 0.08 + Math.sin(t * 2.2) * 0.05; w1 = -0.05; w2 = -0.12; }
-    else if (open) { w0 = 0.3 + Math.sin(t * 9) * 0.15 * ae; }
-    const shake = s.idle === 'shake' ? Math.sin(t * 40) * 0.2 * ie : 0;
+  if (B.wing_l_0 && body !== 'insect') {
+    const kind = /bat|dragon/.test(rig.npcId || '') ? 'membraneNpc' : 'bird';
+    const ws = st.wings || (st.wings = { l: { fp: 0.5 }, r: { fp: 0.5 } });
+    s.wingWalk = rig.npcId === 'bat' || rig.npcId === 'dragon';
+    const poseW = (b, v) => { if (!b) return; b.quaternion.copy(b.userData.rest); if (v[1]) b.quaternion.multiply(q.setFromAxisAngle(b.userData.ax.y, v[1])); if (v[2]) b.quaternion.multiply(q.setFromAxisAngle(b.userData.ax.z, v[2])); if (v[0]) b.quaternion.multiply(q.setFromAxisAngle(b.userData.ax.x, v[0])); };
     ['l', 'r'].forEach(sd => {
       const sg = sd === 'r' ? 1 : -1;
-      pose(B['wing_' + sd + '_0'], 0, sg * 1.25 * fo, sg * ((w0 + shake) * (1 - fo) - 0.35 * fo));
-      pose(B['wing_' + sd + '_1'], 0, sg * (0.9 * fo + fold1 * (1 - fo)), sg * w1 * (1 - fo));
-      pose(B['wing_' + sd + '_2'], 0, sg * (0.7 * fo + fold1 * 0.6 * (1 - fo)), sg * w2 * (1 - fo));
+      const P = G.wingPose(ws[sd], s, t, dt, kind, sg, s.sizeK);
+      const m = (v) => [v[0], sg * v[1], sg * v[2]];
+      poseW(B['wing_' + sd + '_0'], m(P.S)); poseW(B['wing_' + sd + '_1'], m(P.E)); poseW(B['wing_' + sd + '_2'], m([P.W[0], P.W[1] + P.A[1] * 0.5, P.W[2]]));
     });
-  }
-  // ---------- насекомые, водные, змеи
+    if (ws.r.bob) rig.bodyG.position.y += ws.r.bob * legL * 0.06;
+  }  // ---------- насекомые, водные, змеи
   if (body === 'insect') {
     const ph = st.gp * TAU * 1.5;
     for (let i = 0; i < 4; i++) ['l', 'r'].forEach((sd, j) => {
