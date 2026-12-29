@@ -321,7 +321,7 @@ def head(pid, species, tags, bodies, skull, snout, eye, ears_at, horns_at, jaw=N
     return p
 
 def nose(at, r=0.025):
-    return lambda p: prim('nose', 'sphere', at, (r, r * 0.8, r), 'dark', p, seg=10)
+    return lambda p: prim('nose', 'sphere', (at[0], at[1], at[2] - 0.035), (r, r * 0.8, r), 'dark', p, seg=10)  # sunk into the snout tip
 
 head('canine', 'wolf,fox,dog', 'forest,predator', 'quadruped', ((0, 0.06, 0.1), 0.12), [(0, 0.03, 0.27, 0.07), (0, 0.02, 0.4, 0.04)], (0.07, 0.09, 0.2, 0.018), (0, 0.15, 0.07), (0, 0.16, 0.13),
      jaw=[(0, -0.03, 0.16, 0.06), (0, -0.03, 0.34, 0.032)], extra=nose((0, 0.035, 0.43)))
@@ -433,8 +433,9 @@ def feathered(p, span=0.9, sec=9, prim_n=8, plen=1.0, pwid=1.0, fan=0.15, emarg_
     """Bird wing: arched arm, secondaries along the forearm, fanned primaries at the hand, two rows of coverts and an alula."""
     wy = lambda x: 0.07 * math.sin(min(1.0, x / span) * math.pi * 0.85)
     sh, el, wr, tp = (0.06, 0.0, 0.0), (span * 0.3, wy(span * 0.3), 0.03), (span * 0.58, wy(span * 0.58), 0.06), (span * 0.98, wy(span * 0.98), -0.01)
-    chain('arm', [sh + (0.04,), el + (0.032,), wr + (0.024,), tp + (0.01,)], 'primary', p, levels=1)
     k = span / 0.9
+    # muscled arm with a feathered leading edge (marginal coverts hide the bone)
+    chain('arm', [sh + (0.055 * k,), ((sh[0] + el[0]) / 2, (sh[1] + el[1]) / 2 + 0.01, 0.025, 0.045 * k), el + (0.036 * k,), ((el[0] + wr[0]) / 2, (el[1] + wr[1]) / 2 + 0.006, 0.045, 0.03 * k), wr + (0.026 * k,), tp + (0.01,)], 'primary', p, levels=1)
     def along(t):  # point on the arm from shoulder (0) to tip (1)
         pts = [sh, el, wr, tp]; seg = min(2, int(t * 3)); u = t * 3 - seg
         a, b = pts[seg], pts[seg + 1]
@@ -447,6 +448,10 @@ def feathered(p, span=0.9, sec=9, prim_n=8, plen=1.0, pwid=1.0, fan=0.15, emarg_
     for i in range(prim_n):
         u = i / (prim_n - 1); t = 0.62 + u * 0.36; q = along(t)
         feather('primary', (q[0], q[2] - 0.01), 0.3 + u * 7 * fan, (0.36 + 0.2 * u) * k * plen, 0.05 * k * pwid, pmat, p, q[1] - 0.03 - 0.004 * i, emarg=emarg if i >= emarg_from else 0.0)
+    # marginal coverts along the leading edge
+    for i in range(14):
+        t = i / 13 * 0.9; q = along(t)
+        feather('marginal', (q[0], q[2] + 0.03), 0.12 + t * 0.4, 0.12 * k, 0.04 * k, 'primary', p, q[1] + 0.03)
     # greater and lesser coverts on top (body colour)
     for row, (Lk, wk, dy) in enumerate([(0.42, 1.0, 0.012), (0.24, 0.9, 0.022)]):
         for i in range(12):
@@ -460,27 +465,35 @@ def membrane(p, span=0.95, finger=4, mat='secondary_membrane', tatter=0.0, a0=1.
     attached to the flank behind; thumb claw at the wrist."""
     o = lambda q: (q[0] + off[0], q[1] + off[1], q[2] + off[2])
     sh, el, wr = o((0.05, 0.0, 0.0)), o((span * 0.3, 0.1, 0.05)), o((span * 0.5, 0.15, 0.07))
-    chain('arm', [sh + (0.042 * arm,), el + (0.032 * arm,), wr + (0.025 * arm,)], bonemat, p, levels=1)
+    # muscled arm: thick shoulder, tapering humerus, bony elbow, slim forearm, knobby wrist
+    mixp = lambda A, B, u, dy=0.0: (A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u + dy, A[2] + (B[2] - A[2]) * u)
+    chain('arm', [sh + (0.062 * arm,), mixp(sh, el, 0.35, 0.012) + (0.05 * arm,), mixp(sh, el, 0.75, 0.006) + (0.036 * arm,), el + (0.03 * arm,),
+                  mixp(el, wr, 0.3, 0.008) + (0.026 * arm,), mixp(el, wr, 0.75, 0.004) + (0.021 * arm,), wr + (0.024 * arm,)], bonemat, p, levels=1)
+    prim('elbow', 'sphere', el, (0.032 * arm, 0.03 * arm, 0.032 * arm), bonemat, p, seg=10)
     prim('knuckle', 'sphere', wr, (0.03 * arm, 0.03 * arm, 0.03 * arm), bonemat, p, seg=10)
     prim('thumb', 'cone', (wr[0] + 0.01, wr[1] + 0.02, wr[2] + 0.06), (0.012 * arm, 0.035 * arm, 0.012 * arm), 'horn', p, rot=(math.pi / 2 - 0.3, 0, 0), seg=6)
-    tips = []
+    tips = []; fpts = []
     for i in range(finger):
         a = a0 - i * (spread / max(1, finger - 1))          # from sideways-forward to backward
         L = span * (flen - 0.05 * i)
         d = (math.sin(a), -math.cos(a))
-        mid = (wr[0] + d[0] * L * 0.48, wr[1] + 0.03, wr[2] + d[1] * L * 0.48)
-        tip = (wr[0] + d[0] * L, wr[1] - 0.02 - 0.03 * i, wr[2] + d[1] * L)
-        chain('finger', [wr + (0.016 * arm,), mid + (0.011 * arm,), tip + (0.004,)], bonemat, p, levels=1)
+        # finger bows slightly back and down, with knuckles at 1/3 and 2/3
+        bend = lambda u: (wr[0] + d[0] * L * u - d[1] * L * 0.06 * math.sin(u * math.pi), wr[1] + 0.03 * math.sin(u * math.pi) - (0.02 + 0.03 * i) * u * u, wr[2] + d[1] * L * u + d[0] * L * 0.06 * math.sin(u * math.pi))
+        tip = bend(1.0)
+        chain('finger', [wr + (0.018 * arm,), bend(0.33) + (0.014 * arm,), bend(0.36) + (0.012 * arm,), bend(0.66) + (0.01 * arm,), bend(0.69) + (0.008 * arm,), tip + (0.003,)], bonemat, p, levels=1)
+        prim('claw', 'cone', tip, (0.006 * arm, 0.02 * arm, 0.006 * arm), 'horn', p, rot=(math.pi / 2, math.atan2(d[0], -d[1]), 0), seg=5) if i == 0 else None
+        fpts.append([bend(u) for u in (0.33, 0.66)])
         tips.append(tip)
     body = o((0.08, 0.02, -0.4 * span))
     if not panels:
         return
     rnd = random.Random(int(span * 1000) + finger)
-    def scallop(A, B, depth=0.2):
-        m = [(A[j] + B[j]) / 2 for j in range(3)]
+    def scallop(A, B, depth=0.2, u=0.5):
+        m = [A[j] + (B[j] - A[j]) * u for j in range(3)]
         to = [wr[j] - m[j] for j in range(3)]; n = math.sqrt(sum(v * v for v in to)) or 1
-        dd = math.dist(A, B) * (depth + tatter * rnd.uniform(0.1, 0.5))
-        return tuple(m[j] + to[j] / n * dd for j in range(3))
+        dd = math.dist(A, B) * (depth + tatter * rnd.uniform(0.1, 0.5)) * math.sin(u * math.pi) ** 0.7
+        return tuple(m[j] + to[j] / n * dd - (0.015 if j == 1 else 0) for j in range(3))
+    curve = lambda A, B, depth=0.2: [scallop(A, B, depth, u) for u in (0.2, 0.4, 0.6, 0.8)]
     for i in range(finger - 1):
         A, B = tips[i], tips[i + 1]
         if tatter:
@@ -488,10 +501,10 @@ def membrane(p, span=0.95, finger=4, mat='secondary_membrane', tatter=0.0, a0=1.
             cut = tuple(A[j] * 0.55 + s1[j] * 0.45 for j in range(3))
             panel('membrane', [wr, A, cut, (cut[0] * 0.5 + s2[0] * 0.5, cut[1], cut[2] * 0.5 + s2[2] * 0.5), s2, B], mat, p)
         else:
-            panel('membrane', [wr, A, scallop(A, B), B], mat, p)
+            panel('membrane', [wr] + fpts[i] + [A] + curve(A, B) + [B] + fpts[i + 1][::-1], mat, p, thick=0.006)
     last = tips[-1]
-    panel('membrane', [sh, el, wr, last, scallop(last, body, 0.25), body], mat, p)
-    panel('membrane', [sh, o((span * 0.2, 0.08, 0.1)), el], mat, p)  # leading-edge skin
+    panel('membrane', [sh, el, wr] + fpts[-1] + [last] + curve(last, body, 0.22) + [body], mat, p, thick=0.006)
+    panel('membrane', [sh, o((span * 0.16, 0.06, 0.085)), o((span * 0.32, 0.12, 0.11)), o((span * 0.46, 0.15, 0.1)), wr, el], mat, p, thick=0.006)  # leading-edge skin to the wrist
 wings('leather', 'night,stealth', 'bat', lambda p: membrane(p, 0.75, 4))
 wings('drake', 'fire,magic,predator', 'dragon,snake', lambda p: membrane(p, 1.15, 4))
 wings('gossamer', 'magic,sky', 'butterfly,beetle', lambda p: (flat('fore', [(0.03, 0.03), (0.4, 0.2), (0.55, 0.05), (0.3, -0.12)], 'secondary_membrane', p, axis='xz'),
@@ -619,6 +632,31 @@ wings('lacewing', 'forest,magic', '', lambda p: [(flat('wing', [(0.03, dz), (0.3
 wings('crystal', 'magic,stone', '', lambda p: [flat('facet', pts, 'secondary_membrane_crystal', p, y=0.008 * i) for i, pts in enumerate([
     [(0.03, 0.02), (0.35, 0.22), (0.6, 0.12), (0.3, -0.02)], [(0.05, -0.02), (0.3, -0.02), (0.52, -0.18), (0.25, -0.3)], [(0.3, -0.02), (0.6, 0.12), (0.52, -0.18)]])])
 
+# ---- arm wings: they grow along the arm (or front leg), which hangs down -y from the shoulder; feathers/skin trail back (-z).
+# When the arm is lifted sideways in flight the trailing surface becomes the wing; on the ground it tucks along the limb.
+def vfeather(name, by, phi, L, w, mat, p, x=0.0):
+    """Feather in the limb plane (y, z): phi 0 points back, pi/2 points down along the limb."""
+    dy, dz = -math.sin(phi), -math.cos(phi)
+    ny, nz = -dz, dy
+    prof = [(0.0, 0.35), (0.25, 1.0), (0.7, 0.95), (0.9, 0.7), (1.0, 0.15)]
+    side_a = [(by + dy * L * t + ny * w * s * 0.6, dz * L * t + nz * w * s * 0.6) for t, s in prof]
+    side_b = [(by + dy * L * t - ny * w * s, dz * L * t - nz * w * s) for t, s in reversed(prof[:-1])]
+    flat(name, side_a + side_b, mat, p, thick=0.007, axis='yz', z=x)
+def armfeather(p):
+    for i in range(11):                      # flight feathers: short and backward at the shoulder, long and downward at the hand
+        u = i / 10
+        vfeather('remex', -0.04 - u * 0.86, 0.12 + u * 0.95, 0.32 + 0.28 * u, 0.055, 'secondary', p, x=-0.012 - 0.002 * i)
+    for i in range(10):                      # coverts over the feather bases, body colour
+        u = i / 9
+        vfeather('covert', -0.03 - u * 0.8, 0.2 + u * 0.8, 0.16 + 0.06 * u, 0.045, 'primary', p, x=0.004)
+def armweb(p):
+    edge = [(0, -0.92, 0.0), (0, -1.05, -0.12), (0, -0.92, -0.32), (0, -0.82, -0.5), (0, -0.62, -0.56), (0, -0.42, -0.62), (0, -0.2, -0.58), (0, 0.0, -0.46)]
+    panel('membrane', [(0, 0.0, 0.0), (0, -0.45, 0.01)] + edge, 'secondary_membrane', p, thick=0.008, side=True)
+    for q in [(0, -0.82, -0.5), (0, -0.42, -0.62)]:
+        chain('spine', [(0, -0.9, -0.02, 0.016), ((q[1] - 0.9) / 2 * 0 + 0, (q[1] - 0.9) / 2, q[2] / 2, 0.011), (q[0], q[1], q[2], 0.004)], 'primary', p, levels=1)
+    prim('claw', 'cone', (0, -1.06, -0.13), (0.008, 0.03, 0.008), 'horn', p, rot=(2.4, 0, 0), seg=5)
+wings('armfeather', 'sky,agile', '', armfeather)
+wings('armweb', 'sky,predator', '', armweb)
 # ---- more heads (survey 2026-12-29)
 head('leonine', '', 'proud,strong,predator', 'quadruped', ((0, 0.07, 0.08), 0.14), [(0, 0.03, 0.22, 0.075), (0, 0.02, 0.3, 0.055)], (0.065, 0.1, 0.2, 0.018), (0, 0.17, 0.04), (0, 0.18, 0.1),
      jaw=[(0, -0.04, 0.13, 0.065), (0, -0.04, 0.27, 0.045)],

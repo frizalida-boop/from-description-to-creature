@@ -125,6 +125,7 @@ G.Assets = {
       if (wish && wish[slot] && list.some(x => x.id === wish[slot])) return wish[slot];
       let best = null, bs = -1;
       for (const x of list) {
+        if (slot === 'wings' && G.ARM_WINGS[x.id]) continue;
         let s = r() * 0.8;
         if (x.species.indexOf(p.species) >= 0) s += 5;
         x.tags.forEach(t => { if (tags.has(t)) s += 1; });
@@ -186,6 +187,25 @@ G.applyFace = function (h, F) {
     }
     P.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); g.computeBoundingBox();
   });
+};
+// Притягивает прикреплённую часть к поверхности: если разъём висит в воздухе, сдвигает его на ближайшую точку тела и чуть внутрь.
+G.snapToSurface = function (g, root, meshes, inset) {
+  if (!g || !meshes.length) return;
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4(), N = new THREE.Matrix3(), v = new THREE.Vector3(), n = new THREE.Vector3();
+  const S = g.position.clone(); let best = Infinity; const bp = new THREE.Vector3(), bn = new THREE.Vector3();
+  for (const m of meshes) {
+    M.multiplyMatrices(inv, m.matrixWorld); N.getNormalMatrix(M);
+    const P = m.geometry.attributes.position, NA = m.geometry.attributes.normal;
+    for (let i = 0; i < P.count; i += 1) {
+      v.fromBufferAttribute(P, i).applyMatrix4(M); const d = v.distanceToSquared(S);
+      if (d < best) { best = d; bp.copy(v); if (NA) bn.fromBufferAttribute(NA, i).applyMatrix3(N).normalize(); else bn.copy(v).sub(S).negate().normalize(); }
+    }
+  }
+  if (!isFinite(best)) return;
+  n.copy(S).sub(bp);
+  if (n.dot(bn) <= 0) return; // разъём уже внутри тела
+  g.position.copy(bp).addScaledVector(bn, -inset);
 };
 G.makeTinter = function (p) {
   const A = G.Assets;
@@ -258,6 +278,7 @@ G.buildModelFromParts = function (p) {
   const bodyG = new THREE.Group(); scaleG.add(bodyG);
   const body = cloneOf(bodyPart);
   bodyG.add(body);
+  const bodyMeshes = []; body.traverse(o => { if (o.isMesh) bodyMeshes.push(o); });
   const rig = { group, scaleG, bodyG, headG: null, legs: [], arms: [], tails: [], ears: [], wings: [], segments: [], fins: [], mats, body: p.body, fromParts: true };
   const bs = socks(body);
 
@@ -270,11 +291,13 @@ G.buildModelFromParts = function (p) {
   if (headPart) {
     const h = cloneOf(headPart); headG.add(h);
     if (p.face) G.applyFace(h, p.face);
-    const hs = socks(h);
+    const hs = socks(h), headMeshes = []; h.traverse(o => { if (o.isMesh) headMeshes.push(o); });
+    G.snapToSurface(headG, body, bodyMeshes, 0.05);
+    const atH = (sock, inset) => { const j = at(h, sock); G.snapToSurface(j.parent, h, headMeshes, inset); return j; };
     const ears = get('ears', sel.ears);
-    if (ears && hs.ears) { const piv = at(h, hs.ears); piv.add(cloneOf(ears)); piv.userData.side = 1; piv.userData.type = p.parts.ears; rig.ears.push(piv); }
+    if (ears && hs.ears) { const piv = atH(hs.ears, 0.012); piv.add(cloneOf(ears)); piv.userData.side = 1; piv.userData.type = p.parts.ears; rig.ears.push(piv); }
     const horns = get('horns', sel.horns);
-    if (horns && hs.horns) { const hj = at(h, hs.horns); hj.add(cloneOf(horns)); rig.hornJ = [hj]; }
+    if (horns && hs.horns) { const hj = atH(hs.horns, 0.015); hj.add(cloneOf(horns)); rig.hornJ = [hj]; }
     const fangs = get('fangs', sel.fangs);
     if (fangs && hs.mouth) { const fj = at(h, hs.mouth); fj.add(cloneOf(fangs)); rig.fangJ = [fj]; }
   }
@@ -291,16 +314,20 @@ G.buildModelFromParts = function (p) {
   ['arm_0', 'arm_1'].forEach((k, i) => { if (arm && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(arm)); if (i) piv.scale.x = -1; rig.arms.push({ pivot: piv, phase: i ? 0 : Math.PI, side: i ? 1 : -1 }); } });
   ['fin_0', 'fin_1'].forEach((k, i) => { if (fin && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(fin)); if (i) piv.scale.x = -1; piv.userData.side = i ? 1 : -1; rig.fins.push(piv); } });
   const mane = get('mane', sel.mane);
-  if (mane && bs.neck) { const mj = at(body, bs.neck); mj.add(cloneOf(mane)); rig.maneJ = [mj]; }
+  if (mane && bs.neck) { const mj = at(body, bs.neck); G.snapToSurface(mj.parent, body, bodyMeshes, 0.02); mj.add(cloneOf(mane)); rig.maneJ = [mj]; }
   const backP = get('back', sel.back);
-  if (backP && bs.back) { const bj = at(body, bs.back); bj.add(cloneOf(backP)); rig.backJ = [bj]; }
+  if (backP && bs.back) { const bj = at(body, bs.back); G.snapToSurface(bj.parent, body, bodyMeshes, 0.015); bj.add(cloneOf(backP)); rig.backJ = [bj]; }
   // эти части прорастают с возрастом
   rig.growFeatures = [].concat((rig.hornJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.horns, name: 'рога' })), (rig.fangJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.fangs, name: 'клыки' })),
     (rig.maneJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.mane, name: 'грива' })), (rig.backJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.back, name: 'шипы на спине' })));
   const tail = get('tail', sel.tail);
-  if (tail && bs.tail) { const piv = at(body, bs.tail); piv.add(cloneOf(tail)); rig.tails.push(piv); }
+  if (tail && bs.tail) { const piv = at(body, bs.tail); G.snapToSurface(piv.parent, body, bodyMeshes, 0.05); piv.add(cloneOf(tail)); rig.tails.push(piv); }
   const wings = get('wings', sel.wings);
-  if (wings && bs.wings) {
+  if (wings && G.ARM_WINGS[sel.wings]) {
+    // крылья на руках: растут вдоль рук (или передних лап) и двигаются вместе с ними
+    const limbs = rig.arms.length ? rig.arms.map(a => a.pivot) : rig.legs.filter(l => !l.insect && !l.tentacle).map(l => l.pivot).sort((a, b) => b.parent.position.z - a.parent.position.z).slice(0, 2);
+    limbs.forEach(limb => { const g = new THREE.Group(); g.add(cloneOf(wings)); limb.add(g); g.userData.side = limb.parent.position.x < 0 ? -1 : 1; g.userData.arm = G.ARM_WINGS[sel.wings]; g.userData.wid = sel.wings; g.userData.sizeK = p.size; rig.wings.push(g); });
+  } else if (wings && bs.wings) {
     [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; piv.userData.sizeK = p.size; piv.userData.wid = sel.wings; G.skinBoltWing(piv, sel.wings); rig.wings.push(piv); });
   }
   if (G.applyCustomPlace) G.applyCustomPlace(p, rig, { tails: rig.tails, wings: rig.wings, horns: rig.hornJ || [], ears: rig.ears, legs: rig.legs.map(l => l.pivot), mane: rig.maneJ || [], back: rig.backJ || [], fangs: rig.fangJ || [] });
@@ -365,8 +392,25 @@ G.buildNpcModel = function (p) {
   const mount = (sock) => { const h = new THREE.Group(); sock.add(h); sock.getWorldQuaternion(wq); h.quaternion.copy(wq).invert(); const ws = new THREE.Vector3(); sock.getWorldScale(ws); h.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z); return h; };
   const partClone = (slot, id) => { const P = id && A.parts[slot + '.' + id]; if (!P) return null; const c = P.obj.clone(true); c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.scale.set(1, 1, 1); c.traverse(o => { if (o.isMesh) { o.material = T.tint(o.material); o.castShadow = true; } }); return c; };
   if (p.parts.horns && p.parts.horns !== 'none' && socks.horns && sel.horns) { const h = partClone('horns', sel.horns); if (h) { const m = mount(socks.horns); h.scale.setScalar(bones.head.scale.x); m.add(h); rig.growFeatures = [{ obj: m, at: G.FEATURE_AT.horns, name: 'рога' }]; } }
+  // перепончатые крылья дракона и летучей мыши заменяем деталью со скелетом пальцев: так они складываются как настоящие
+  const swapW = bones.wing_l_0 && bones.wing_r_0 && (src.id === 'dragon' || src.id === 'bat')
+    ? (sel.wings && G.WING_JOINTS[sel.wings] && G.WING_JOINTS[sel.wings].kind === 'membrane' ? sel.wings : src.id === 'bat' ? 'leather' : 'drake') : null;
+  if (swapW && A.parts['wings.' + swapW]) {
+    group.updateMatrixWorld(true);
+    const bb = new THREE.Box3(); inst.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+    const bodyLen = Math.max(0.2, bb.getSize(new THREE.Vector3()).z);
+    const par = bones.wing_r_0.parent, mid = bones.wing_l_0.position.clone().add(bones.wing_r_0.position).multiplyScalar(0.5);
+    bones.wing_l_0.scale.setScalar(0.001); bones.wing_r_0.scale.setScalar(0.001);
+    [-1, 1].forEach(sd => {
+      const w = partClone('wings', swapW); if (!w) return;
+      const wx = new THREE.Box3().setFromObject(w).getSize(new THREE.Vector3()).x || 1;
+      w.scale.setScalar(G.clamp((src.id === 'dragon' ? 0.62 : 1.15) * bodyLen / wx, 0.4, 5));
+      const m = mount(par); m.position.copy(mid); const piv = new THREE.Group(); m.add(piv);
+      if (sd < 0) w.scale.x *= -1; piv.add(w); piv.userData.side = sd; piv.userData.sizeK = p.size; piv.userData.wid = swapW; G.skinBoltWing(piv, swapW); rig.wings.push(piv);
+    });
+  }
   const ownWings = !!bones.wing_l_0 || src.id === 'butterfly';
-  if (p.parts.wings && !ownWings && socks.wings && sel.wings) {
+  if (p.parts.wings && !ownWings && socks.wings && sel.wings && !G.ARM_WINGS[sel.wings]) {
     // размах крыльев ≈ 2.2 длины тела (как у летающих животных)
     group.updateMatrixWorld(true);
     const bb = new THREE.Box3(); inst.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
@@ -484,15 +528,17 @@ G.hopCycle = function (st, SM, A, air, dt) {
 // Размах и суставы деталей крыльев (как в tools/make_parts.py).
 G.WING_JOINTS = {
   feathered: { kind: 'bird', span: 0.9 }, angel: { kind: 'bird', span: 1.35 },
-  leather: { kind: 'membrane', span: 0.75 }, drake: { kind: 'membrane', span: 1.15 }, tattered: { kind: 'membrane', span: 1.05 },
+  leather: { kind: 'membrane', span: 0.75 }, drake: { kind: 'membrane', span: 1.15 }, tattered: { kind: 'membrane', span: 1.05, n: 5 },
   eagle: { kind: 'bird', span: 1.25, freq: 0.8 }, hawk: { kind: 'bird', span: 1.0 }, owl: { kind: 'bird', span: 0.95, freq: 0.85 }, swallow: { kind: 'bird', span: 0.95, freq: 1.3 },
   hummingbird: { kind: 'bird', span: 0.55, freq: 7 }, peacock: { kind: 'bird', span: 1.0 }, phoenix: { kind: 'bird', span: 1.15 },
-  pterosaur: { kind: 'membrane', span: 1.3, freq: 0.8 }, flyingfox: { kind: 'membrane', span: 0.95 }, wyvern: { kind: 'membrane', span: 1.3 }, glider: { kind: 'membrane', span: 0.42, freq: 0.6 },
-  fourwing: { kind: 'membrane', span: 1.1 }, bone: { kind: 'membrane', span: 1.1 }, ghost: { kind: 'membrane', span: 1.1, freq: 0.8 },
+  pterosaur: { kind: 'membrane', span: 1.3, freq: 0.8, n: 1, a0: 1.5 }, flyingfox: { kind: 'membrane', span: 0.95, n: 5, a0: 1.8, sp: 1.35 }, wyvern: { kind: 'membrane', span: 1.3, sp: 1.1 },
+  fourwing: { kind: 'membrane', span: 1.1 }, bone: { kind: 'membrane', span: 1.1, n: 5 }, ghost: { kind: 'membrane', span: 1.1, freq: 0.8 },
 };
 // Крылья насекомых: жужжат в полёте и лежат на спине в покое.
 G.INSECT_WINGS = { gossamer: 1, dragonfly: 1, butterfly: 1, bee: 1, moth: 1, beetle: 1, fly: 1, lacewing: 1, crystal: 1 };
 G._wingSkinCache = {};
+// Крылья на руках: тип взмаха для звуков.
+G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Превращает жёсткую деталь крыла в крыло со скелетом: кости root → плечо → локоть → кисть → (передние и задние пальцы).
 G.skinBoltWing = function (piv, id) {
   const J = G.WING_JOINTS[id], w = piv.children[0];
@@ -502,6 +548,8 @@ G.skinBoltWing = function (piv, id) {
   const sh = bird ? [0.06, 0, 0] : [0.05, 0, 0];
   const el = bird ? [s * 0.3, wy(s * 0.3), 0.03] : [s * 0.3, 0.1, 0.05];
   const wr = bird ? [s * 0.58, wy(s * 0.58), 0.06] : [s * 0.5, 0.15, 0.07];
+  const NF = bird ? 0 : (J.n == null ? 4 : J.n), A0 = J.a0 || 1.75, SP = J.sp || 1.2;
+  const FA = []; for (let k = 0; k < NF; k++) FA.push(A0 - k * (SP / Math.max(1, NF - 1)));
   let cache = G._wingSkinCache[id];
   const meshes = []; w.traverse(o => { if (o.isMesh) meshes.push(o); });
   if (!cache) {
@@ -516,7 +564,7 @@ G.skinBoltWing = function (piv, id) {
       for (let i = 0; i < n; i++) {
         const x = P.getX(i), z = P.getZ(i);
         // 0 root, 1 плечо, 2 локоть, 3 кисть, 4 передние пальцы, 5 задние пальцы
-        const W = [0, 0, 0, 0, 0, 0];
+        const W = [0, 0, 0, 0, 0, 0, 0, 0, 0];
         const kE = sm(el[0] - bz, el[0] + bz, x), kW = sm(wr[0] - bz, wr[0] + bz * 0.7, x);
         let wS = 1 - kE, wE = kE * (1 - kW), wH = kW;
         // перепонка у бока держится за тело
@@ -524,10 +572,17 @@ G.skinBoltWing = function (piv, id) {
         W[1] = wS; W[2] = wE;
         if (bird) { const ft = sm(wr[0] + (s - wr[0]) * 0.5, s * 0.97, x); W[3] = wH * (1 - ft); W[4] = wH * ft; const fb = sm(0.02 * s, 0.1 * s, el[2] - z); W[5] = wE * fb; W[2] = wE * (1 - fb); }
         else {
-          const dx = x - wr[0], dz = z - wr[2], a = Math.atan2(dx, -dz), kA = sm(0.85, 1.55, a), near = sm(0.02, 0.12 * s, Math.hypot(dx, dz));
-          W[3] = wH * (1 - near); W[4] = wH * near * kA; W[5] = wH * near * (1 - kA);
+          // каждый палец — своя кость; перепонка между пальцами делится между соседями по углу
+          const dx = x - wr[0], dz = z - wr[2], a = Math.atan2(dx, -dz), near = sm(0.02, 0.1 * s, Math.hypot(dx, dz));
+          W[3] = wH * (1 - near);
+          let i0 = 0, u = 0;
+          if (a >= FA[0]) { i0 = 0; u = 0; } else if (a <= FA[FA.length - 1]) { i0 = FA.length - 1; u = 0; }
+          else for (let k = 0; k < FA.length - 1; k++) if (a <= FA[k] && a >= FA[k + 1]) { i0 = k; u = (FA[k] - a) / (FA[k] - FA[k + 1]); break; }
+          W[4 + i0] += wH * near * (1 - u); if (u > 0) W[5 + i0] += wH * near * u;
+          // задняя перепонка к боку тоже тянется за последним пальцем
+          if (x < wr[0] && z < wr[2] - 0.05 * s && W[0] < 0.5) { const kt = sm(0.15 * s, wr[0], x) * 0.5; W[4 + FA.length - 1] += W[2] * kt; W[2] *= 1 - kt; }
         }
-        const idx = [0, 1, 2, 3, 4, 5].sort((a, b) => W[b] - W[a]).slice(0, 4);
+        const idx = W.map((_, k) => k).sort((a, b) => W[b] - W[a]).slice(0, 4);
         let sum = 0; idx.forEach(k => { sum += W[k]; });
         idx.forEach((k, j) => { si[i * 4 + j] = k; sw[i * 4 + j] = sum > 0 ? W[k] / sum : (j ? 0 : 1); });
       }
@@ -544,6 +599,8 @@ G.skinBoltWing = function (piv, id) {
   // у птиц кость B держит маховые предплечья: при складывании они лежат вдоль тела, а не торчат вбок
   const bA = bone(bW, [0, 0, 0]), bB = bird ? bone(bS, [el[0] - sh[0], el[1] - sh[1], el[2] - sh[2]]) : bone(bW, [0, 0, 0]);
   const bones = [root, bS, bE, bW, bA, bB];
+  const fingers = [bA, bB]; for (let k = 2; k < NF; k++) { const b = bone(bW, [0, 0, 0]); bones.push(b); fingers.push(b); }
+  if (!bird && NF === 1) fingers.length = 1;
   meshes.forEach((m, i) => { m.parent.remove(m); });
   w.add(root);
   w.updateMatrixWorld(true);
@@ -553,7 +610,7 @@ G.skinBoltWing = function (piv, id) {
     sk.castShadow = m.castShadow; sk.frustumCulled = false; sk.name = m.name;
     w.add(sk); sk.updateMatrixWorld(true); sk.bind(skel, sk.matrixWorld.clone());
   });
-  piv.userData.wb = { S: bS, E: bE, W: bW, A: bA, B: bB, kind: J.kind, freq: J.freq || 1 };
+  piv.userData.wb = { S: bS, E: bE, W: bW, A: bA, B: bB, kind: J.kind, freq: J.freq || 1, fingers: bird ? null : fingers.slice(0, Math.max(1, NF)), FA };
   return true;
 };
 
@@ -561,7 +618,7 @@ G.skinBoltWing = function (piv, id) {
 // y > 0 — назад (складывание), z > 0 — вверх, x — поворот кромки (угол атаки).
 G.WING_FOLD = {
   bird: { S: [0.08, 1.4, -0.25], E: [0, -2.55, 0], W: [0, 2.6, 0], A: [0, 0, 0], B: [0, 0, 0] },
-  membrane: { S: [-0.95, 1.3, -0.5], E: [0, -2.4, 0], W: [0, 2.3, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
+  membrane: { S: [-0.6, 1.5, -0.2], E: [0, -2.4, 0], W: [0, 2.7, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
   membraneNpc: { S: [0.3, 1.3, -0.15], E: [0, -2.4, 0], W: [0, 2.3, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
 };
 G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
@@ -669,7 +726,14 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
 };
 G.applyWingBones = function (wb, P) {
   const r = (b, v) => b.rotation.set(v[0], v[1], v[2], 'YZX');
-  r(wb.S, P.S); r(wb.E, P.E); r(wb.W, P.W); r(wb.A, P.A); r(wb.B, P.B);
+  r(wb.S, P.S); r(wb.E, P.E); r(wb.W, P.W);
+  if (!wb.fingers || !wb.FA.length) { r(wb.A, P.A); r(wb.B, P.B); return; }
+  // пальцы перепонки сходятся в пучок, как у летучей мыши: насколько сложена кисть, настолько сведены пальцы
+  const k = G.clamp(P.W[1] / 2.2, 0, 1), n = wb.FA.length, c0 = wb.FA[0] - 0.1;
+  wb.fingers.forEach((b, i) => {
+    const u = n > 1 ? i / (n - 1) : 0, extra = P.A[1] * (1 - u) + P.B[1] * u;
+    b.rotation.set(P.A[0] * (1 - u) + P.B[0] * u - 0.12 * k * u, k * (wb.FA[i] - (c0 - 0.05 * i)) + extra * (1 - k), (P.A[2] * (1 - u) + P.B[2] * u) - 0.05 * k * i, 'YZX');
+  });
 };
 // Состояние крыльев существа (для звуков и пыли).
 G.hasWings = function (c) { return !!(c && c.rig && (c.rig.wings.length || (c.rig.bones && c.rig.bones.wing_l_0))); };
@@ -718,6 +782,25 @@ G.animBoltWing = function (w, s, t, dt, body) {
   st.fo = G.damp(st.fo, open ? 0 : 1, 5, dt);
   const fo = st.fo;
   let flap = 0, sweep = 0;
+  if (w.userData.arm) {
+    // крыло на руке: в полёте рука поднята в сторону и машет, на земле перья и кожа прижаты к руке, а рука ходит как обычно
+    const limb = w.parent, fly = s.fly || (s.air && (s.glide || s.spread)), up = fly || s.wingStretch || s.act === 'takeoff' || s.act === 'cast';
+    st.fo = G.damp(st.fo, up ? 0 : 1, 6, dt); const out = 1 - st.fo;
+    let flap = 0; st.kind = w.userData.arm;
+    if (s.fly && !s.glide) { const f0 = st.fp; st.fp = (st.fp + dt * (s.takeoff ? 4.2 : 2.8)) % 1; if (st.fp < f0) st.beats = (st.beats || 0) + 1; flap = Math.sin(st.fp * Math.PI * 2) * (s.takeoff ? 0.75 : 0.55); }
+    else if (s.glide) flap = Math.sin(t * 2.2) * 0.04;
+    else if (s.wingStretch) flap = Math.sin(t * 2) * 0.2;
+    limb.rotation.z = limb.rotation.z * (1 - out) + sd * (1.35 + flap) * out;
+    limb.rotation.x *= 1 - out; limb.rotation.y = limb.rotation.y * (1 - out) + sd * 0.12 * out;
+    w.scale.set(1, 1 - 0.3 * st.fo, 1 - 0.62 * st.fo);
+    w.rotation.x = 0.3 * st.fo;
+    return;
+  }
+  if (w.userData.wid === 'glider') {
+    // перепонка белки-летяги: растянута между лапами, когда крылья раскрыты, и собрана у бока, когда сложены
+    st.fo = G.damp(st.fo, open ? 0 : 1, 6, dt); w.rotation.set(0, 0, sd * Math.sin(t * 3) * 0.04 * (1 - st.fo)); w.scale.set(st.bs * (1 - 0.7 * st.fo), 1, 1 - 0.3 * st.fo); st.kind = 'membrane';
+    return;
+  }
   if (body === 'insect' || G.INSECT_WINGS[w.userData.wid]) {
     // Крылья насекомых: в покое лежат вдоль спины, раскрываются в стороны; у жука сначала поднимаются надкрылья.
     const id = w.userData.wid || '', slow = id === 'butterfly' || id === 'moth';

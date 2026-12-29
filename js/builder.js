@@ -24,6 +24,7 @@ G.PART_NAMES = {
   lion: 'львиная', crest: 'гребень', ruff: 'воротник из перьев', sabre: 'саблезубые', tusks: 'бивни', mandibles: 'жвалы', spikes: 'шипы', sail: 'парус', plates: 'пластины', quills: 'иглы',
   eagle: 'орлиные', hawk: 'ястребиные', owl: 'совиные', swallow: 'ласточкины', hummingbird: 'колибри', peacock: 'павлиньи', phoenix: 'огненные перья',
   pterosaur: 'птерозавра', flyingfox: 'летучей лисицы', wyvern: 'виверны', glider: 'перепонка белки-летяги', fourwing: 'четыре крыла', bone: 'костяные', ghost: 'призрачные',
+  armfeather: 'на руках — перья', armweb: 'на руках — перепонка',
   bee: 'пчелиные', moth: 'мотылька', fly: 'мушиные', lacewing: 'златоглазки', crystal: 'кристальные',
   leonine: 'львиная', basilisk: 'василиск', griffin: 'грифон', kirin: 'цилинь', frilled: 'с воротником', crested: 'с гребнем', horncrown: 'корона рогов', multieye: 'многоглазая',
   // ноги, руки
