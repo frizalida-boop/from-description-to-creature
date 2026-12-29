@@ -364,6 +364,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   else if (this.buff.swim > 0) sp *= 1.15;
   const flying = this.buff.fly > 0;
   if (flying) sp *= 1.7;
+  if (this.leapT > 0) this.leapT -= dt;
   sp *= G.Survival.move(this, dt, water, flying);
   if (this.grip && (this.grip.mode === 'drag' || this.grip.mode === 'carcass')) sp *= 0.6; else if (this.grip && this.grip.mode === 'carry') sp *= 0.85;
   if (this.heldBy && this.heldBy.grip && this.heldBy.grip.mode === 'latch') sp *= 0.6;
@@ -379,8 +380,16 @@ C.updateCommon = function (dt, wantDir, speedMul) {
 
   // гравитация
   const ground = G.heightAt(this.pos.x, this.pos.z);
-  const floor = this.p.body === 'fish' || water ? Math.max(ground, Math.min(G.WATER_Y - 0.5, ground + 99)) : ground;
-  if (flying) {
+  // ныряльщики: под водой свободно плывут вверх, вниз и в любую сторону
+  const swimmer = G.isSwimmer(this), top = G.swimTop(this);
+  const diving = swimmer && !flying && ground < top - 0.3 && this.pos.y < G.WATER_Y - 0.1 && !(this.leapT > 0);
+  this.diving = diving;
+  if (diving) {
+    let vy;
+    if (this.isPlayer) vy = (wantDir.y || 0) * Math.max(2.5, sp * 0.8) + (this.p.body === 'fish' ? 0 : 0.6);
+    else { const tg = this.swimTarget != null ? this.swimTarget : this.swimDepth != null ? this.swimDepth : top; vy = G.clamp((Math.max(ground + 0.4, Math.min(top, tg)) - this.pos.y) * 1.5, -4, 4); }
+    this.vel.y = G.damp(this.vel.y, vy, 4, dt);
+  } else if (flying) {
     let vy;
     if (this.isPlayer) vy = (wantDir.y || 0) * 7;
     else { const tg = this.flyTarget != null ? this.flyTarget : ground + 5 + Math.sin(this.anim.time * 0.7) * 1.5; vy = G.clamp((tg - this.pos.y) * 1.2, -6, 6); }
@@ -391,7 +400,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   } else this.vel.y -= 22 * dt;
   const wasAir = !this.onGround, vyBefore = this.vel.y;
   this.pos.addScaledVector(this.vel, dt);
-  const fl = water && this.p.body !== 'fish' ? Math.max(ground, G.WATER_Y - 0.6 * this.p.size) : ground;
+  if (diving && this.pos.y > top) { this.pos.y = top; this.vel.y = Math.min(0, this.vel.y); }
+  const fl = water && !swimmer ? Math.max(ground, G.WATER_Y - 0.6 * this.p.size) : ground;
   if (this.pos.y <= fl) {
     if (this.thrownBy && !this.onGround) { const by = this.thrownBy; this.thrownBy = null; this.damage(by.atk() * 1.2, by, { knock: 2 }); this.status.stun = Math.max(this.status.stun, 1.2); }
     if (!this.onGround && this.leapSlam) {
@@ -462,6 +472,9 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   this.rig.group.position.x = this.pos.x; this.rig.group.position.z = this.pos.z;
   if (this.buff.untarget <= 0) this.rig.group.position.y = this.pos.y;
   this.rig.group.rotation.y = this.yaw;
+  // под водой тело наклоняется по направлению плавания
+  const wantPitch = this.diving ? -G.clamp(Math.atan2(this.vel.y, Math.max(1, Math.hypot(this.vel.x, this.vel.z))), -0.9, 0.9) : 0;
+  if (wantPitch || this.rig.group.rotation.x) { this.rig.group.rotation.order = 'YXZ'; this.rig.group.rotation.x = G.damp(this.rig.group.rotation.x, wantPitch, 5, dt); }
   if (this.status.stun > 0 && !this._stars) { this._stars = true; game.fx.stars(this, this.status.stun); }
   if (this.status.stun <= 0) this._stars = false;
 };
@@ -515,6 +528,8 @@ C.updateWild = function (dt) {
           if (flock) { cx = (cx + flock.x * 2) / 3; cz = (cz + flock.z * 2) / 3; }
           w.wanderTo = { x: cx + Math.cos(ang) * rad, z: cz + Math.sin(ang) * rad };
           if (G.heightAt(w.wanderTo.x, w.wanderTo.z) < G.WATER_Y && this.p.body !== 'fish' && this.abilities.indexOf('swim') < 0) w.wanderTo = { x: w.home.x, z: w.home.z };
+          if (this.p.body === 'fish' && !G.inWater(w.wanderTo.x, w.wanderTo.z)) w.wanderTo = { x: w.home.x, z: w.home.z };
+          if (G.isSwimmer(this)) { const gh = G.heightAt(w.wanderTo.x, w.wanderTo.z); this.swimDepth = gh + 0.6 + w.r() * Math.max(0, G.WATER_Y - gh - 1.2); }
           w.wanderWait = 1 + w.r() * 3 * (1 - Math.max(0, a.playfulness));
         }
       } else towards(w.wanderTo.x, w.wanderTo.z);
@@ -544,7 +559,7 @@ C.updateWild = function (dt) {
       if (src && src.pos) away(src.pos.x, src.pos.z);
       // не убегаем в воду и за край мира
       const nx = this.pos.x + dir.x * 3, nz = this.pos.z + dir.z * 3;
-      if ((G.inWater(nx, nz) && this.p.body !== 'fish') || Math.hypot(nx, nz) > G.WORLD_R - 4) dir = { x: -dir.z, z: dir.x };
+      if ((G.inWater(nx, nz) !== (this.p.body === 'fish')) || Math.hypot(nx, nz) > G.WORLD_R - 4) dir = { x: -dir.z, z: dir.x };
       mul = 1.05;
       if (w.abilityT <= 0) this.aiAbility(['blink', 'shadowStep', 'dash', 'stealth', 'smoke', 'untarget', 'decoy', 'fly', 'leap', 'aoe']);
       break;
@@ -601,8 +616,14 @@ C.updateWild = function (dt) {
   if (this.status.fear > 0 && this.fearFrom) { away(this.fearFrom.pos.x, this.fearFrom.pos.z); mul = 1.1; }
   if (this.status.sleep > 0) dir = { x: 0, z: 0 };
   this.flyTarget = w.state === 'attack' && w.target && w.target.pos ? w.target.pos.y + 0.8 : null;
+  this.swimTarget = (w.state === 'attack' || w.state === 'hunt' || w.state === 'follow' || w.state === 'approach') && (w.target || player) ? ((w.state === 'follow' || w.state === 'approach') ? player : w.target).pos.y + 0.3 : null;
+  // рыбы не выбрасываются на берег
+  if (this.p.body === 'fish' && G.inWater(this.pos.x, this.pos.z) && (dir.x || dir.z) && !G.inWater(this.pos.x + dir.x * 2, this.pos.z + dir.z * 2)) dir = { x: 0, z: 0 };
   this.updateCommon(dt, dir, mul);
 };
+
+G.isSwimmer = (c) => c.p.body === 'fish' || c.buff.swim > 0 || c.abilities.indexOf('swim') >= 0;
+G.swimTop = (c) => c.p.body === 'fish' ? G.WATER_Y - 0.35 : G.WATER_Y - 0.6 * c.p.size;
 
 C.faceTo = function (p, dt) {
   const want = Math.atan2(p.x - this.pos.x, p.z - this.pos.z);

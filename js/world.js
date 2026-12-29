@@ -12,6 +12,7 @@ G.ZONES = {
   mountains: { name: 'Туманные горы',    x: 5,    z: -140, ground: [0x2a3038, 0x343a44], species: ['голем', 'дракон', 'медведь', 'птица', 'феникс', 'волк', 'ящерица'] },
   mushroom:  { name: 'Грибная долина',   x: -125, z: 80,   ground: [0x231a33, 0x2d2440], species: ['бабочка', 'паук', 'гном', 'жук', 'гусеница', 'лягушка', 'мышь'] },
   ruins:     { name: 'Древние руины',    x: 80,   z: 125,  ground: [0x2c2c24, 0x37352a], species: ['летучая мышь', 'кошка', 'ящерица', 'обезьянка', 'змея', 'голем', 'феникс'] },
+  ocean:     { name: 'Глубокий океан',   x: -10,  z: 178,  ground: [0x2a3a3a, 0x30443f], species: ['рыба', 'осьминог', 'черепаха', 'птица', 'ящерица'] },
   meadow:    { name: 'Цветущий луг',     x: -140, z: -60,  ground: [0x2a4a22, 0x3a5a26], species: ['кролик', 'олень', 'единорог', 'бабочка', 'мышь', 'птица', 'ёжик', 'лиса', 'волк'] },
 };
 // Река с гор через лес в озеро, каменные столбы для летунов.
@@ -30,7 +31,8 @@ G.riverDist = function (x, z) {
   return best;
 };
 G.LAKE = { x: 118, z: -12, r: 54 };
-G.Ponds = [G.LAKE, { x: -40, z: 70, r: 11 }, { x: -150, z: 40, r: 9 }, { x: 30, z: 60, r: 8 }];
+// Океан на юге: глубокий, с рифами, у края мира — морские скалы
+G.OCEAN = { x: -10, z: 168, r: 72 };G.Ponds = [G.LAKE, { x: -40, z: 70, r: 11 }, { x: -150, z: 40, r: 9 }, { x: 30, z: 60, r: 8 }];
 
 const smooth = (e0, e1, x) => { const t = G.clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -90,11 +92,20 @@ G.heightAt = function (x, z) {
     const d = Math.hypot(x - p.x, z - p.z);
     if (d < p.r) { const k = 1 - d / p.r; h -= k * k * (3 - 2 * k) * (p === G.LAKE ? 19 : 7); }
   }
+  // океан: пологий пляж, затем глубина до 30 м, рифы из шума
+  const doc = Math.hypot(x - G.OCEAN.x, z - G.OCEAN.z);
+  let ok = 0;
+  if (doc < G.OCEAN.r + 14) {
+    ok = smooth(G.OCEAN.r + 14, G.OCEAN.r - 6, doc);
+    const t = G.clamp(1 - doc / G.OCEAN.r, 0, 1);
+    const floor = G.WATER_Y - 1.5 - smooth(0, 0.6, t) * 30 + (G.noise2(x * 0.045 + 21, z * 0.045 - 8) - 0.5) * 9 * smooth(0, 0.3, t);
+    h = G.lerp(h, Math.min(h, floor), ok);
+  }
   // островок посреди озера
   const di = Math.hypot(x - (G.LAKE.x + 8), z - (G.LAKE.z + 6));
   if (di < 7) h += smooth(7, 2, di) * 8;
   // край мира — холмы
-  if (d0 > G.WORLD_R - 22) { const k = (d0 - (G.WORLD_R - 22)) / 22; h += k * k * 20; }
+  if (d0 > G.WORLD_R - 22) { const k = (d0 - (G.WORLD_R - 22)) / 22; h += k * k * (20 + 34 * ok); }
   return h;
 };
 G.inWater = (x, z) => G.heightAt(x, z) < G.WATER_Y - 0.3;
@@ -258,7 +269,7 @@ G.World = function (scene, quality) {
   ground.receiveShadow = quality === 'high';
   scene.add(ground);
 
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE, 1, 1), new THREE.MeshStandardMaterial({ color: 0x123f5c, transparent: true, opacity: 0.8, roughness: 0.08, metalness: 0.5, emissive: 0x06203a, emissiveIntensity: 0.6 }));
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE, 1, 1), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: 0x123f5c, transparent: true, opacity: 0.8, roughness: 0.08, metalness: 0.5, emissive: 0x06203a, emissiveIntensity: 0.6 }));
   water.rotation.x = -Math.PI / 2; water.position.y = G.WATER_Y;
   scene.add(water);
   this.water = water;
@@ -390,11 +401,12 @@ G.World = function (scene, quality) {
     mountains: [['pine_snow', 6, 0.8, 1.4], ['pine_2', 3, 0.7, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
     mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
     meadow: [['grass_0', 30, 0.8, 1.3], ['grass_1', 22, 0.8, 1.2], ['oak_0', 0.8, 0.8, 1.3], ['oak_1', 0.6, 0.8, 1.2], ['rock_1', 0.6, 0.5, 1.2], ['rock_3', 0.5, 0.5, 1.1], ['fern', 3, 0.6, 1.1]],
+    ocean: [['rock_2', 1.2, 0.6, 1.5], ['rock_3', 1, 0.5, 1.4], ['oak_1', 0.4, 0.8, 1.2], ['fern', 3, 0.6, 1.1]],
     ruins: [['column', 0.6, 0.9, 1.2], ['column_broken', 1.2, 0.8, 1.3], ['column_fallen', 0.8, 0.8, 1.2], ['wall', 0.6, 0.9, 1.3], ['arch', 0.15, 1, 1.2], ['deadtree_0', 1, 0.8, 1.2], ['oak_0', 1, 0.8, 1.1], ['rock_1', 1.5, 0.5, 1.3], ['fern', 4, 0.6, 1.2]],
   };
   const qk = quality === 'low' ? 0.6 : quality === 'high' ? 1.15 : 1;
   const area = Math.PI * G.WORLD_R * G.WORLD_R / 1000;
-  const zoneShare = { forest: 0.26, lake: 0.15, mountains: 0.18, mushroom: 0.14, ruins: 0.14, meadow: 0.14 };
+  const zoneShare = { forest: 0.24, lake: 0.14, mountains: 0.17, mushroom: 0.13, ruins: 0.13, meadow: 0.13, ocean: 0.06 };
   for (const zk in flora) {
     for (const [name, dens, s0, s1] of flora[zk]) {
       const want = Math.round(dens * area * zoneShare[zk] * qk);
@@ -488,10 +500,49 @@ G.World = function (scene, quality) {
   }
   this.puddles = [];
   // водоросли на глубине
-  for (let i = 0, t = 0; i < 90 * qk && t < 20000; t++) {
+  for (let i = 0, t = 0; i < 260 * qk && t < 30000; t++) {
     const p = rnd(); const h = G.heightAt(p.x, p.z);
     if (h > G.WATER_Y - 3 || !inside(p.x, p.z)) continue;
     put('kelp', p.x, p.z, r.range(0.8, 1.6) * Math.min(1.6, (G.WATER_Y - h) / 5), { noCollide: true }); i++;
+  }
+  // океан: кораллы и подводные места
+  const coralCols = [0xff6a8a, 0xffa03a, 0xc06aff, 0x3ff7ff, 0xff5ae0];
+  const corals = [];
+  const coral = (x, z, s, col) => { const h = G.heightAt(x, z); if (h > G.WATER_Y - 2) return; corals.push({ x, y: h, z, s, col, kind: r() < 0.3 ? 1 : 0, rot: r() * 6.3 }); };
+  for (let i = 0, t = 0; i < 160 * qk && t < 20000; t++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * G.OCEAN.r, x = G.OCEAN.x + Math.cos(a) * d, z = G.OCEAN.z + Math.sin(a) * d;
+    if (G.heightAt(x, z) > G.WATER_Y - 2.5 || !inside(x, z)) continue;
+    const col = r.pick(coralCols); coral(x, z, r.range(0.6, 1.5), col);
+    if (i % 6 === 0) halo(x, G.heightAt(x, z) + 1.2, z, col, 4, 4, 0.45);
+    i++;
+  }
+  const lmW = (name, x, z, build) => { this.landmarks.push({ name, zone: 'ocean', x, z, r: 12 }); build(x, z); };
+  lmW('Коралловый риф', -58, 138, (x, z) => { for (let k = 0; k < 40; k++) coral(x + r.range(-11, 11), z + r.range(-11, 11), r.range(0.9, 2), coralCols[k % coralCols.length]); for (let k = 0; k < 4; k++) put('rock_' + k, x + r.range(-8, 8), z + r.range(-8, 8), r.range(1, 1.6)); halo(x, G.heightAt(x, z) + 2, z, 0xff8ab0, 16, 10, 0.5); });
+  lmW('Затонувший храм', 18, 178, (x, z) => { put('statue', x, z, 1.2, { rot: 2.4 }); for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; put(k % 2 ? 'column_broken' : 'column_fallen', x + Math.cos(a) * 8, z + Math.sin(a) * 8, 1.1); } put('arch', x - 10, z + 4, 1.1, { rot: 1.2 }); halo(x, G.heightAt(x, z) + 2.5, z, 0x7fe0ff, 10, 10, 0.6); });
+  lmW('Пляж', -10, 98, () => {});
+  // кораллы: ветвистые и круглые, одним набором инстансов
+  {
+    const br = new THREE.CylinderGeometry(0.05, 0.11, 1, 6); br.translate(0, 0.5, 0);
+    const ball = new THREE.SphereGeometry(0.5, 10, 7); ball.scale(1, 0.7, 1);
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.8, emissive: 0x220a18, emissiveIntensity: 1 });
+    const nB = corals.filter(c => !c.kind).length * 6, nS = corals.filter(c => c.kind).length;
+    const bM = new THREE.InstancedMesh(br, mat, Math.max(1, nB)), sM = new THREE.InstancedMesh(ball, mat, Math.max(1, nS));
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), cc = new THREE.Color();
+    let ib = 0, is = 0;
+    for (const c of corals) {
+      cc.set(c.col);
+      if (c.kind) { m4.compose(new THREE.Vector3(c.x, c.y + 0.15 * c.s, c.z), q.identity(), new THREE.Vector3(c.s, c.s, c.s)); sM.setMatrixAt(is, m4); sM.setColorAt(is++, cc); continue; }
+      for (let k = 0; k < 6; k++) {
+        const a = c.rot + k * 1.05, tilt = k === 0 ? 0 : 0.35 + (k % 3) * 0.2;
+        q.setFromEuler(e.set(Math.cos(a) * tilt, 0, Math.sin(a) * tilt));
+        const L = c.s * (k === 0 ? 1.3 : 0.7 + (k % 2) * 0.4);
+        m4.compose(new THREE.Vector3(c.x + Math.cos(a) * 0.12 * c.s, c.y - 0.1, c.z + Math.sin(a) * 0.12 * c.s), q, new THREE.Vector3(c.s, L, c.s));
+        bM.setMatrixAt(ib, m4); bM.setColorAt(ib++, cc.clone().offsetHSL(0, 0, (k % 2) * 0.08));
+      }
+    }
+    bM.count = ib; sM.count = is; bM.frustumCulled = sM.frustumCulled = false;
+    if (bM.instanceColor) bM.instanceColor.needsUpdate = true; if (sM.instanceColor) sM.instanceColor.needsUpdate = true;
+    scene.add(bM, sM);
   }
   // пещеры (для норных) и гнёзда на столбах (для летунов)
   for (const P of G.PILLARS) {

@@ -127,8 +127,41 @@ GP.startNew = async function (passport) {
   this.save();
 };
 
-GP.spawnInitialWilds = async function (saved) {
-  this.ui.setLoading('ИИ придумывает диких существ…');
+// Водные жители: в озёрах, реке, прудах и океане
+G.WATER_WILDS = 14;
+G.WATER_SPECIES = { ocean: ['акула', 'кит', 'дельфин', 'скат', 'осьминог', 'медуза', 'кальмар', 'рыба'], fresh: ['рыбка', 'карп', 'рыба', 'осьминог', 'рыба'] };
+G.makeWaterDescription = function (r, ocean) {
+  const P = G.WILD_PARTS, sp = r.pick(G.WATER_SPECIES[ocean ? 'ocean' : 'fresh']);
+  const masc = ['кит', 'дельфин', 'скат', 'осьминог', 'кальмар', 'карп'].indexOf(sp) >= 0;
+  const big = ocean && (sp === 'кит' || sp === 'акула') ? (masc ? 'огромный ' : 'огромная ') : '';
+  const trait = r.pick(P.trait);
+  const adj = masc ? trait.replace(/яя$/, 'ий').replace(/([кгх])ая$/, '$1ий').replace(/ая$/, 'ый').replace(/^злая$/, 'злой') : trait;
+  const text = adj + ' ' + big + sp + ', ' + (masc ? 'который' : 'которая') + ' плавает в ' + (ocean ? 'глубоком океане' : 'озере');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+GP.pickWaterSpot = function (r, avoid) {
+  for (let i = 0; i < 80; i++) {
+    let x, z;
+    const roll = r();
+    if (roll < 0.55) { const a = r() * Math.PI * 2, d = Math.sqrt(r()) * G.OCEAN.r; x = G.OCEAN.x + Math.cos(a) * d; z = G.OCEAN.z + Math.sin(a) * d; }
+    else if (roll < 0.8) { const a = r() * Math.PI * 2, d = Math.sqrt(r()) * G.LAKE.r * 0.8; x = G.LAKE.x + Math.cos(a) * d; z = G.LAKE.z + Math.sin(a) * d; }
+    else if (roll < 0.92) { const R = G.RIVER, k = Math.floor(r() * (R.length - 1)), t = r(); x = R[k][0] + (R[k + 1][0] - R[k][0]) * t; z = R[k][1] + (R[k + 1][1] - R[k][1]) * t; }
+    else { const p = r.pick(G.Ponds.slice(1)); x = p.x + (r() - 0.5) * p.r; z = p.z + (r() - 0.5) * p.r; }
+    if (Math.hypot(x, z) > G.WORLD_R - 6 || G.heightAt(x, z) > G.WATER_Y - 1.2) continue;
+    if (avoid && Math.hypot(x - avoid.x, z - avoid.z) < 30) continue;
+    return { x, z, ocean: Math.hypot(x - G.OCEAN.x, z - G.OCEAN.z) < G.OCEAN.r + 5 };
+  }
+  return null;
+};
+GP.spawnWaterWild = function (r, avoid) {
+  const at = this.pickWaterSpot(r, avoid);
+  if (!at) return null;
+  return this.spawnWild(G.makeWaterDescription(r, at.ocean), r.int(1, 99999), { x: at.x, z: at.z, home: { x: at.x, z: at.z }, water: true });
+};
+GP.waterWildCountSaved = function (saved) { return saved.filter(s => s.water).length; };
+GP.waterWildCount = function () { return this.wilds.filter(w => !w.dead && w.p.body === 'fish' && G.inWater(w.pos.x, w.pos.z)).length; };
+
+GP.spawnInitialWilds = async function (saved) {  this.ui.setLoading('ИИ придумывает диких существ…');
   const list = [];
   if (saved && saved.length) {
     for (const s of saved) list.push(this.spawnWild(s.text, s.seed, s));
@@ -139,6 +172,8 @@ GP.spawnInitialWilds = async function (saved) {
     const forced = ['застенчивая', 'злая', 'любопытная', 'добрая', 'пугливая', 'свирепая', 'игривая'];
     for (let i = 0; i < G.WILD_COUNT; i++) { const at = this.pickWildSpot(r, i < 5); list.push(this.spawnWild(G.makeWildDescription(r, forced[i], G.zoneAt(at.x, at.z)), r.int(1, 99999), at)); }
   }
+  const rw = G.rng((Date.now() ^ 0x5eed) >>> 0);
+  for (let i = saved && saved.length ? this.waterWildCountSaved(saved) : 0; i < G.WATER_WILDS; i++) list.push(this.spawnWaterWild(rw));
   await Promise.all(list);
   this.ui.setLoading(null);
 };
@@ -199,7 +234,9 @@ GP.spawnWild = async function (text, seed, opts) {
   const level = opts.level || Math.max(1, Math.round(lvlBase * 0.7 + Math.hypot(x, z) / 45 + G.rng(seed)() - 0.4));
   const w = new G.Creature(this, p, { x, z, level, yaw: Math.random() * 6, friend: opts.friend || 0, isFriend: opts.isFriend, growth: opts.growth, sex: opts.sex });
   if (opts.home) w.wild.home = opts.home;
+  if (G.isSwimmer(w) && G.inWater(x, z)) w.pos.y = (G.heightAt(x, z) + G.swimTop(w)) / 2;
   if (opts.baby) w.wild.isBaby = true;
+  if (opts.water) w.wild.water = true;
   this.wilds.push(w);
   return w;
 };
@@ -219,7 +256,7 @@ GP.save = function () {
     v: 1, savedAt: Date.now(), passport: pl.p, level: pl.level, xp: pl.xp, points: pl.points || 0, alloc: pl.alloc,
     abilities: pl.abilities, equipped: pl.equipped, food: this.food, needs: { hunger: Math.round(pl.hunger), thirst: Math.round(pl.thirst) }, growth: pl.growth, sex: pl.sex, life: G.Life.save(this), pos: { x: pl.pos.x, z: pl.pos.z }, yaw: pl.yaw,
     discovered: this.discovered, unlocked: pl.unlocked || [], dayTime: this.world.dayTime,
-    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin }, growth: w.growth, sex: w.sex, baby: !!w.wild.isBaby, passport: w.p.child ? w.p : undefined })),
+    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, water: !!w.wild.water, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin }, growth: w.growth, sex: w.sex, baby: !!w.wild.isBaby, passport: w.p.child ? w.p : undefined })),
   };
   try { localStorage.setItem(G.SAVE_KEY, JSON.stringify(data)); this.lastSave = this.time; return true; } catch (e) { return false; }
 };
@@ -480,7 +517,7 @@ GP.updatePlayer = function (dt) {
   if (pl.dead) { pl.updateCommon(dt, { x: 0, z: 0 }); return; }
   const look = I.lookDelta(dt, this.settings);
   this.camYaw -= look.x;
-  this.camPitch = G.clamp(this.camPitch + look.y, -0.25, 1.15);
+  this.camPitch = G.clamp(this.camPitch + look.y, pl.diving ? -1.0 : -0.25, 1.15);
   const mv = I.moveVec();
   const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
   const dir = { x: fx * mv.y - fz * mv.x, z: fz * mv.y + fx * mv.x, y: 0 };
@@ -494,6 +531,13 @@ GP.updatePlayer = function (dt) {
   }
   pl.sprintWant = I.isDown('sprint') && !pl.crouch;
   if (pl.buff.fly > 0) { dir.y = (I.isDown('jump') ? 1 : 0) - (I.isDown('sneak') ? 1 : 0); pl.crouch = false; mul = 1; }
+  else if (pl.diving) {
+    // под водой: Пробел — вверх, C — вниз; вперёд — туда, куда смотрит камера
+    dir.y = (I.isDown('jump') ? 1 : 0) - (I.isDown('sneak') ? 1 : 0) + mv.y * G.clamp(-(this.camPitch - 0.3) * 1.3, -1, 1);
+    pl.crouch = false; mul = 1;
+    if (I.pressed('jump') && pl.pos.y > G.swimTop(pl) - 0.4) { pl.vel.y = 10; pl.leapT = 0.6; G.Audio.play('jump'); this.fx.burst(pl.pos.clone(), 0xbfe8ff, 14, 3); }
+    if (!this.diveHint) { this.diveHint = true; this.ui.toast('Ты под водой! Пробел — всплыть, ' + G.keyName(G.Input.bindings.sneak) + ' — нырнуть глубже, смотри камерой вниз или вверх, чтобы плыть туда. У поверхности Пробел — прыжок из воды.', 'info', 7); }
+  }
   if (I.pressed('attack')) { if (pl.meleeAttack(1)) pl.lastAttackT = this.time; }
   ['ab1', 'ab2', 'ab3'].forEach((k, i) => {
     if (I.pressed(k)) {
@@ -660,6 +704,7 @@ GP.step = function (dt) {
     if (this.time >= this.respawnQueue[i]) {
       this.respawnQueue.splice(i, 1);
       const r = G.rng((Date.now() ^ (i * 7919)) >>> 0);
+      if (this.waterWildCount() < G.WATER_WILDS) { this.spawnWaterWild(r, pl.pos); continue; }
       const at = this.pickWildSpot(r, false, pl.pos);
       this.spawnWild(G.makeWildDescription(r, null, G.zoneAt(at.x, at.z)), r.int(1, 99999), at);
     }
@@ -668,6 +713,8 @@ GP.step = function (dt) {
   G.Life.update(this, dt);
   this.world.update(dt, pl.pos.x, pl.pos.z);
   this.updateCamera(dt);
+  // под водой — синяя мгла
+  if (this.camera.position.y < G.WATER_Y) { const deep = G.clamp((G.WATER_Y - this.camera.position.y) / 25, 0, 1); this.scene.fog.color.setRGB(0.03, 0.18 - deep * 0.1, 0.27 - deep * 0.12); this.scene.fog.density = 0.05 + deep * 0.03; }
   this.fx.update(dt, this.camera);
   if (this.time - (this.lastSave || 0) > 20) this.save();
 };
