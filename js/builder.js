@@ -29,7 +29,7 @@ G.PART_NAMES = {
   leonine: 'львиная', basilisk: 'василиск', griffin: 'грифон', kirin: 'цилинь', frilled: 'с воротником', crested: 'с гребнем', horncrown: 'корона рогов', multieye: 'многоглазая',
   // ноги, руки
   bigcat: 'большой кошки', canid: 'волчьи', horse: 'конские', dragonleg: 'тяжёлые драконьи', frog: 'лягушачьи', raptorleg: 'хищной птицы', insectleg: 'насекомого', bear: 'медвежьи',
-  paws: 'лапы с подушечками', talons: 'когти-хваталки', hooves: 'копыта', pads: 'перепончатые пальцы', dragonclaw: 'драконьи когти', hook: 'крючок насекомого', plumed: 'с перьями',
+  paws: 'лапы с подушечками', talons: 'когти-хваталки', hooves: 'копыта', pads: 'перепончатые пальцы', dragonclaw: 'драконьи когти', hook: 'крючок насекомого', climbclaws: 'когти-крючья (лазать по скалам)', plumed: 'с перьями',
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
 };
 G.BODY_NAMES = { quadruped: 'четвероногое', bird: 'птица', serpent: 'змея', fish: 'рыба', insect: 'насекомое', biped: 'двуногое' };

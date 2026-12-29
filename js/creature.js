@@ -360,6 +360,9 @@ G.ACT_BY_KIND = { cone: 'breath', projectile: 'shoot', beam: 'shoot', aoe: 'roar
   strike: 'lunge', drain: 'lunge', dash: 'lunge', latch: 'lunge', grab: 'lunge', spin: 'spin', untarget: 'dig', leap: 'jump', fly: 'takeoff' };
 G.ACT_DUR = { breath: 0.9, shoot: 0.5, roar: 1.0, stomp: 0.8, cast: 0.9, brace: 0.7, blink: 0.4, lunge: 0.45, spin: 0.6, dig: 0.8, jump: 0.5, takeoff: 0.6, dive: 0.7 };
 C.playAct = function (type, dur) { this.act = { type, t: 0, dur: dur || G.ACT_DUR[type] || 0.8 }; this.anim.idleT = 0; this.idleAct = null; };
+C.canSoar = function () { return !this.isPlayer && G.hasWings(this) && G.Life.canFly(this) && (!G.Meta || G.Meta.canFly(this)) && this.p.body !== 'fish'; };
+C.seedPhase = function () { return this._ph == null ? (this._ph = Math.random() * 6) : this._ph; };
+C.takeOff = function (dur) { this.buff.fly = dur; this.diveT = 0; this.vel.y = 8; this.onGround = false; this.takeoffT = 0.8; G.wingDust(this, 12); };
 C.endFlight = function () {
   if (this.buff.fly <= 0) return;
   this.buff.fly = 0; this.diveT = 0;
@@ -400,6 +403,23 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   if (!pinned) {
   // дикие обходят деревья и камни заранее, а не упираются в них
   if (!this.isPlayer && !this.remote && !flying && (wantDir.x || wantDir.z)) this.steerAround(wantDir);
+  // крутые склоны и скалы: с когтями-крючьями можно карабкаться, без них — только по тропе или на крыльях
+  this.climbing = false;
+  if (this.isPlayer && !flying && !water && this.pos.y - G.heightAt(this.pos.x, this.pos.z) < 0.6 && (wantDir.x || wantDir.z)) {
+    const wl = Math.hypot(wantDir.x, wantDir.z), ux = wantDir.x / wl, uz = wantDir.z / wl;
+    const g = (G.heightAt(this.pos.x + ux * 0.6, this.pos.z + uz * 0.6) - G.heightAt(this.pos.x, this.pos.z)) / 0.6;
+    const nx = this.pos.x + ux * 0.6, nz = this.pos.z + uz * 0.6;
+    const onTrail = (G.LEDGES || []).some(L => G.dist2(nx, nz, L.x, L.z) < (L.step ? 3.4 : (L.r || 4) + 1.5)); // ступени тропы к уступам проходимы всегда
+    if (Math.abs(g) > 1.6 && !onTrail) {
+      if (G.canClimb(this)) {
+        this.climbing = true; sp *= 0.55;
+        if (!game.climbHint) { game.climbHint = true; game.ui.toast('Когти-крючья: ты карабкаешься по скале', 'info', 2.5); }
+      } else if (g > 0) {
+        wantDir = { x: 0, z: 0, y: wantDir.y }; this.vel.x *= 0.5; this.vel.z *= 0.5;
+        if ((game.steepHintT || 0) < game.time) { game.steepHintT = game.time + 20; game.ui.toast('Слишком круто. Обойди по тропе, взлети или выбери «когти-крючья» в конструкторе (Ступни)', 'warn', 3); }
+      }
+    }
+  }
   const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
   // инерция: крупные разгоняются и тормозят медленнее, торможение чуть резче разгона
   const heavy = 1 / Math.max(1, Math.sqrt(this.p.size * (this.gScale || 1)));
@@ -430,6 +450,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     else this.vel.y = G.damp(this.vel.y, vy + Math.sin(this.anim.time * 2.4) * 0.35, 3, dt);
   } else {
     this.vel.y -= 22 * dt;
+    if (this.climbing) this.vel.y = Math.max(this.vel.y, -4); // спускается по скале, а не падает
     // раскрытые крылья: планирование вниз вместо падения
     if (this.isPlayer && !this.wingsFolded && this.vel.y < -3.5 && !this.heldBy && G.hasWings(this) && G.Life.canFly(this) && (!G.Meta || G.Meta.canFly(this))) this.vel.y = G.damp(this.vel.y, -3.5, 6, dt);
   }
@@ -589,6 +610,8 @@ C.updateWild = function (dt) {
       mul = 0.35 + Math.max(0, a.playfulness) * 0.25;
       if (a.bravery < -0.3) this.crouch = true;
       if (w.abilityT <= 0 && this.buff.fly <= 0 && w.r() < 0.25) this.aiAbility(['fly']);
+      // крылатые дикие большую часть времени кружат над своим уступом
+      if (this.buff.fly <= 0 && this.onGround && w.abilityT <= 0 && !w.isFriend && this.canSoar() && w.r() < 0.6) { w.abilityT = 4 + w.r() * 4; this.takeOff(10 + w.r() * 20); }
       break;
     case 'watch':
       this.faceTo(player.pos, dt);
@@ -604,6 +627,8 @@ C.updateWild = function (dt) {
       const stop = 3 + this.rig.radius + player.rig.radius;
       if (!towards(player.pos.x - Math.sin(player.yaw) * 2, player.pos.z - Math.cos(player.yaw) * 2, stop)) this.faceTo(player.pos, dt);
       mul = dP > 12 ? 1.1 : 0.7;
+      // игрок летит — крылатый друг взлетает и летит рядом, игрок сел — садится тоже
+      if (player.buff.fly > 0 && this.canSoar()) { if (this.buff.fly <= 0) this.takeOff(3); else this.buff.fly = Math.max(this.buff.fly, 1.5); mul = 1.25; }
       if (dP > 45) { const s = game.findLand(player.pos.x - 3, player.pos.z - 3); this.pos.set(s.x, G.heightAt(s.x, s.z), s.z); }
       break;
     }
@@ -668,7 +693,7 @@ C.updateWild = function (dt) {
   }
   if (this.status.fear > 0 && this.fearFrom) { away(this.fearFrom.pos.x, this.fearFrom.pos.z); mul = 1.1; }
   if (this.status.sleep > 0) dir = { x: 0, z: 0 };
-  this.flyTarget = w.state === 'attack' && w.target && w.target.pos ? w.target.pos.y + 0.8 : null;
+  this.flyTarget = w.state === 'attack' && w.target && w.target.pos ? w.target.pos.y + 0.8 : w.state === 'follow' && player.buff.fly > 0 ? player.pos.y + 0.5 : w.state === 'wander' && this.canSoar() ? G.heightAt(this.pos.x, this.pos.z) + 9 + Math.sin(this.anim.time * 0.4 + this.seedPhase()) * 4 : null;
   this.swimTarget = (w.state === 'attack' || w.state === 'hunt' || w.state === 'follow' || w.state === 'approach') && (w.target || player) ? ((w.state === 'follow' || w.state === 'approach') ? player : w.target).pos.y + 0.3 : null;
   // рыбы не выбрасываются на берег
   if (this.p.body === 'fish' && G.inWater(this.pos.x, this.pos.z) && (dir.x || dir.z) && !G.inWater(this.pos.x + dir.x * 2, this.pos.z + dir.z * 2)) dir = { x: 0, z: 0 };

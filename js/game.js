@@ -232,9 +232,11 @@ GP.spawnWild = async function (text, seed, opts) {
   const W = this.world, hr = G.rng(G.hash(text + '#home#' + seed));
   if (!opts.home && !opts.look && !opts.near && !opts.passport && W && Math.hypot(x, z) > 30) {
     const burrow = ['worm', 'mouse', 'hedgehog', 'bat', 'spider', 'snake', 'gnome', 'rabbit', 'fox'].indexOf(p.species) >= 0;
-    const flier = p.body === 'bird' || ['bat', 'dragon', 'phoenix', 'owl'].indexOf(p.species) >= 0;
+    const flier = p.body === 'bird' || !!(p.parts && p.parts.wings) || ['bat', 'dragon', 'phoenix', 'owl'].indexOf(p.species) >= 0;
+    // крылатые чаще всего живут на горных уступах и в гнёздах, а днём кружат в небе
+    const perches = W.nests.concat((G.LEDGES || []).filter(L => !L.step));
     if (burrow && W.caves.length && hr() < 0.4) { const c = hr.pick(W.caves); x = c.x + (hr() - 0.5) * 8; z = c.z + (hr() - 0.5) * 8; opts.home = { x: c.x, z: c.z }; }
-    else if (flier && W.nests.length && hr() < 0.35) { const n = hr.pick(W.nests); x = n.x; z = n.z; opts.home = { x: n.x, z: n.z }; }
+    else if (flier && perches.length && hr() < 0.8) { const n = hr.pick(perches); x = n.x + (hr() - 0.5) * 3; z = n.z + (hr() - 0.5) * 3; opts.home = { x: n.x, z: n.z }; }
   }
   if (G.inWater(x, z) && p.body !== 'fish') { const s = this.findLand(x, z); x = s.x; z = s.z; }
   const lvlBase = this.player ? this.player.level : 1;

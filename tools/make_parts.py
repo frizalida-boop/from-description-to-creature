@@ -853,6 +853,15 @@ def dragonfoot(p):
         prim('claw', 'cone', (dx, -0.03, z + 0.05), (0.016, 0.06, 0.016), 'horn', p, rot=(1.95, 0, 0), seg=6)
     prim('claw', 'cone', (0, 0.0, -0.08), (0.014, 0.045, 0.014), 'horn', p, rot=(-1.9, 0, 0), seg=6)   # dewclaw at the back
 foot('dragonclaw', 'fire,strong,tough', dragonfoot)
+def climbclaws(p):
+    # climbing claws: a strong grip pad and long hooked claws that curl down to dig into rock
+    prim('pad', 'sphere', (0, -0.008, 0.03), (0.07, 0.034, 0.075), 'primary', p, seg=12)
+    for dx in (-0.05, -0.017, 0.017, 0.05):
+        z = 0.1 - abs(dx) * 0.5
+        chain('toe', [(dx * 0.6, -0.01, 0.03, 0.026), (dx, -0.012, z, 0.02)], 'primary', p, levels=1)
+        chain('claw', [(dx, -0.005, z + 0.01, 0.014), (dx, 0.0, z + 0.06, 0.011), (dx, -0.03, z + 0.1, 0.007), (dx, -0.07, z + 0.1, 0.002)], 'horn', p, levels=1)
+    chain('claw', [(0, 0.0, -0.05, 0.013), (0, -0.02, -0.1, 0.008), (0, -0.06, -0.11, 0.002)], 'horn', p, levels=1)
+foot('climbclaws', 'agile,forest,stealth', climbclaws)
 foot('hook', 'poison,tough', lambda p: (chain('tarsus', [(0, 0, 0, 0.012), (0.02, -0.04, 0.03, 0.009), (0.03, -0.06, 0.06, 0.006)], 'dark', p, levels=1),
     prim('claw', 'cone', (0.035, -0.07, 0.075), (0.006, 0.025, 0.006), 'horn', p, rot=(2.3, 0, 0), seg=5)))
 

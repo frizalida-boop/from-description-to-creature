@@ -626,6 +626,8 @@ G._wingSkinCache = {};
 // Крылья на руках: тип взмаха для звуков.
 G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Новые ноги без своей ступни: какая ступня у них по умолчанию.
+// Лазать по скалам умеют существа с когтями-крючьями (и насекомые).
+G.canClimb = function (c) { const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
 G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
 G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };
