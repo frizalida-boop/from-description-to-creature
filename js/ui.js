@@ -25,7 +25,7 @@ const U = G.UI.prototype;
 
 U.show = function (name) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-  const overlay = ['card', 'pause', 'settings', 'journal'].indexOf(name) >= 0;
+  const overlay = ['card', 'pause', 'settings', 'journal', 'online'].indexOf(name) >= 0;
   if (overlay && this.game.player) $('hud').classList.add('active');
   $(name).classList.add('active');
   this.current = name;

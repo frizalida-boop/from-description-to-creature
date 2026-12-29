@@ -100,6 +100,7 @@ GP.buildScene = function () {
   this.scene.add(this.playerLight);
 };
 GP.teardown = function () {
+  if (G.Net) G.Net.stop();
   if (this.fx) this.fx.clear();
   this.wilds.forEach(w => w.dispose());
   if (this.player) this.player.dispose();
@@ -252,6 +253,7 @@ GP.spawnWild = async function (text, seed, opts) {
 
 GP.enterPlay = function () {
   this.state = 'play';
+  if (G.Net) G.Net.start(this);
   this.ui.show('hud');
   G.Input.lock();
   G.Audio.startAmbient();
@@ -640,8 +642,9 @@ GP.loop = function (t) {
   G.Input.poll();
   this.ui.frame(dt);
   if (this.state === 'play' && this.scene) this.step(dt);
+  if (this.scene && G.Net) G.Net.tick(dt);
   else if (this.state === 'photo' && this.scene) { G.Meta.photoFrame(this, dt); this.fx.update(0, this.camera); }
-  if (this.scene && (this.state === 'play' || this.state === 'pause' || this.state === 'card' || this.state === 'settings-game' || this.state === 'journal' || this.state === 'photo')) this.renderer.render(this.scene, this.camera);
+  if (this.scene && (this.state === 'play' || this.state === 'pause' || this.state === 'card' || this.state === 'settings-game' || this.state === 'journal' || this.state === 'online' || this.state === 'photo')) this.renderer.render(this.scene, this.camera);
   G.Input.endFrame();
 };
 

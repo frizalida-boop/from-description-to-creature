@@ -399,7 +399,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   const pinned = (this.heldBy || this.grip) && G.Grapple.pin(this, dt);
   if (!pinned) {
   // дикие обходят деревья и камни заранее, а не упираются в них
-  if (!this.isPlayer && !flying && (wantDir.x || wantDir.z)) this.steerAround(wantDir);
+  if (!this.isPlayer && !this.remote && !flying && (wantDir.x || wantDir.z)) this.steerAround(wantDir);
   const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
   // инерция: крупные разгоняются и тормозят медленнее, торможение чуть резче разгона
   const heavy = 1 / Math.max(1, Math.sqrt(this.p.size * (this.gScale || 1)));

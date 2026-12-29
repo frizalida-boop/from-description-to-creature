@@ -101,6 +101,7 @@
     <div id="sp-hint" class="note hidden"></div>
     <div id="hud-info2" class="note"></div>
     <div id="quest-track" class="panel"></div>
+    <div id="net-badge" class="panel">🌐 одиночная игра (O)</div>
   </div>
   <div id="boss-bar" class="hidden"><div id="boss-name"></div><div class="bar"><div id="boss-fill"></div></div></div>
   <div id="grip-bar" class="hidden"><div id="grip-text"></div><div class="bar"><div id="grip-fill"></div></div></div>
@@ -150,6 +151,14 @@
     <div class="row between"><h2>Журнал</h2><button id="btn-jr-close" class="small">Закрыть (J)</button></div>
     <div id="jr-tabs" class="tabs"><button data-tab="quests">📜 Задания</button><button data-tab="skills">🌳 Навыки</button><button data-tab="pack">🐾 Стая</button><button data-tab="dex">📖 Энциклопедия</button></div>
     <div id="jr-body"></div>
+  </div>
+</section>
+
+<!-- Онлайн: сервер и стаи -->
+<section id="online" class="screen overlay">
+  <div class="panel journal-box">
+    <div class="row between"><h2>Онлайн</h2><button id="btn-net-close" class="small">Закрыть (O)</button></div>
+    <div id="net-body"></div>
   </div>
 </section>
 
@@ -230,6 +239,7 @@
 <script src="js/world.js"></script>
 <script src="js/seasons.js"></script>
 <script src="js/gfx.js"></script>
+<script src="js/net.js"></script>
 <script src="js/fx.js"></script>
 <script src="js/creature.js"></script>
 <script src="js/game.js"></script>

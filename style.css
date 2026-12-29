@@ -205,3 +205,8 @@ label input[type=range] { width: 160px; vertical-align: middle; }
 @keyframes flash { from { opacity: 0.85; } to { opacity: 0; } }
 #gameover { background: rgba(10, 0, 0, 0.75); z-index: 6; }
 #gameover .menu-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 520px; }
+/* Онлайн */
+#net-badge { cursor: pointer; font-size: 13px; padding: 4px 10px; margin-top: 6px; display: inline-block; pointer-events: auto; }
+.net-list { max-height: 180px; overflow: auto; }
+.net-pack { padding: 10px; margin: 6px 0; }
+#online input, #online select { background: rgba(10,16,34,.8); color: #fff; border: 1px solid rgba(160,180,255,.35); border-radius: 8px; padding: 5px 8px; }
