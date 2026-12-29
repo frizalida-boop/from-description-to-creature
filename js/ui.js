@@ -92,13 +92,17 @@ U.bindUI = function () {
   this.pad = G.DrawPad($('draw-canvas'));
   const setMode = (m) => {
     this.mode = m;
-    $('tab-text').classList.toggle('on', m === 'text'); $('tab-draw').classList.toggle('on', m === 'draw'); $('tab-photo').classList.toggle('on', m === 'photo');
+    if (m === 'build' && !G.Builder.init(this)) { $('ai-status').textContent = 'Детали ещё загружаются, попробуй через пару секунд'; return; }
+    $('tab-text').classList.toggle('on', m === 'text'); $('tab-draw').classList.toggle('on', m === 'draw'); $('tab-photo').classList.toggle('on', m === 'photo'); $('tab-build').classList.toggle('on', m === 'build');
+    $('build-box').classList.toggle('hidden', m !== 'build');
+    document.querySelector('.create-left').classList.toggle('building', m === 'build');
     $('draw-box').classList.toggle('hidden', m !== 'draw'); $('photo-box').classList.toggle('hidden', m !== 'photo'); $('examples').classList.toggle('hidden', m !== 'text');
     document.querySelector('.create-left').classList.toggle('drawing', m === 'draw');
-    $('create-title').textContent = m === 'draw' ? 'Нарисуй своё существо' : m === 'photo' ? 'Покажи картинку существа' : 'Опиши своё существо';
+    $('create-title').textContent = m === 'draw' ? 'Нарисуй своё существо' : m === 'photo' ? 'Покажи картинку существа' : m === 'build' ? 'Собери своё существо' : 'Опиши своё существо';
+    if (m === 'build') this.doCreate();
     $('desc').placeholder = m !== 'text' ? 'Характер и способности (необязательно): например, добрый, умеет лечить' : 'Например: застенчивая светящаяся лиса, которая умеет телепортироваться';
   };
-  click('tab-text', () => setMode('text')); click('tab-draw', () => setMode('draw')); click('tab-photo', () => setMode('photo'));
+  click('tab-text', () => setMode('text')); click('tab-draw', () => setMode('draw')); click('tab-photo', () => setMode('photo')); click('tab-build', () => setMode('build'));
   // фото существа: уменьшаем до 768 px и храним как JPEG
   $('photo-file').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0]; if (!f) return;
@@ -218,7 +222,8 @@ U.doCreate = async function () {
       if (!this.photo) throw new Error('сначала выбери картинку');
       png = this.photo;
     }
-    const res = await G.AI.create(text, seed, this.game.settings, png);
+    const res = await G.AI.create(this.mode === 'build' && !text.trim() ? 'дружелюбное существо' : text, seed, this.game.settings, png);
+    if (this.mode === 'build') { this.basePassport = res.passport; res.passport = G.Builder.apply(res.passport); }
     if (this.mode === 'photo') {
       png = null;
       if (res.passport.source !== 'claude') {
@@ -337,7 +342,7 @@ U.updateHUD = function () {
   const g = this.game, pl = g.player;
   if (!pl) return;
   const D = G.DIETS[pl.p.diet] || G.DIETS.omnivore;
-  $('hud-name').textContent = pl.p.name + ' · ' + pl.p.speciesName + ' · ' + D.icon + ' ' + D.name;
+  $('hud-name').textContent = pl.p.name + ' ' + (pl.sex === 'f' ? '♀' : '♂') + ' · ' + pl.p.speciesName + ' · ' + D.icon + ' ' + D.name + ' · ' + G.Life.stageName(pl) + (pl.growth < 1 ? ' ' + Math.floor(pl.growth * 100) + '%' : '') + (pl.building ? ' · строит ' + Math.floor(pl.building.t / pl.building.dur * 100) + '%' : '') + (g.nest && g.nest.eggs.length ? ' · 🥚' + g.nest.eggs.length + ' (' + Math.ceil((G.HATCH_TIME - Math.max.apply(null, g.nest.eggs.map(e => e.t))) / 60) + ' мин)' : '');
   const st = $('st-fill').parentNode;
   $('st-fill').style.width = (pl.stam / pl.maxSt() * 100) + '%'; $('st-text').textContent = 'Выносливость ' + Math.floor(pl.stam);
   st.classList.toggle('tired', !!pl.exhausted);

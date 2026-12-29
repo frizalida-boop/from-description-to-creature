@@ -28,7 +28,7 @@
 <section id="create" class="screen">
   <div class="create-wrap">
     <div class="create-left panel">
-      <div class="tabs"><button id="tab-text" class="small on">Словами</button><button id="tab-draw" class="small">Рисунком</button><button id="tab-photo" class="small">По фото</button><button id="btn-random" class="small" title="Случайное существо: вид, цвета, узор и шкура">🎲 Случайное</button></div>
+      <div class="tabs"><button id="tab-text" class="small on">Словами</button><button id="tab-draw" class="small">Рисунком</button><button id="tab-photo" class="small">По фото</button><button id="tab-build" class="small">🧩 Конструктор</button><button id="btn-random" class="small" title="Случайное существо: вид, цвета, узор и шкура">🎲 Случайное</button></div>
       <h2 id="create-title">Опиши своё существо</h2>
       <div id="draw-box" class="hidden">
         <canvas id="draw-canvas" width="640" height="480"></canvas>
@@ -47,6 +47,7 @@
         <div class="draw-tools"><span class="note">На рисунке:</span><button id="view-side" class="small on">вид сбоку</button><button id="view-front" class="small">вид спереди</button></div>
         <div class="note">Нарисуй существо <b>сбоку мордой вправо</b> или <b>спереди</b>, лапы внизу. Обведи контур и закрась заливкой — модель повторит форму и цвета рисунка. Ниже можно описать характер и способности (необязательно).</div>
       </div>
+      <div id="build-box" class="hidden"></div>
       <div id="photo-box" class="hidden">
         <label id="photo-drop" class="photo-drop"><input id="photo-file" type="file" accept="image/*"><img id="photo-img" alt=""><span id="photo-hint">Нажми, чтобы выбрать картинку существа (фото или рисунок)</span></label>
         <div class="note">Claude посмотрит на картинку, выберет похожую модель и перекрасит её в цвета с фото. Ниже можно дописать характер и способности.</div>
@@ -54,6 +55,7 @@
       <textarea id="desc" maxlength="200" placeholder="Например: застенчивая светящаяся лиса, которая умеет телепортироваться"></textarea>
       <div class="row between"><span id="desc-count" class="note">0 / 200</span>
         <label class="note">Сид <input id="seed" type="number" min="1" max="999999" value="1"><button id="btn-dice" class="small" title="Случайный сид">🎲</button></label></div>
+      <div class="row"><span class="note">Пол:</span><button id="sex-m" class="small on">♂ самец</button><button id="sex-f" class="small">♀ самка</button><span class="note">Самка откладывает яйца, самец строит логово для стаи.</span></div>
       <div id="examples" class="chips"></div>
       <div class="row">
         <button id="btn-create" class="big accent">Создать</button>
@@ -189,6 +191,7 @@
 <script src="js/core.js"></script>
 <script src="js/data.js"></script>
 <script src="js/survival.js"></script>
+<script src="js/life.js"></script>
 <script src="js/passport.js"></script>
 <script src="js/model.js"></script>
 <script src="js/drawn.js"></script>
@@ -200,6 +203,7 @@
 <script src="js/creature.js"></script>
 <script src="js/game.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/builder.js"></script>
 <script>
   window.addEventListener('load', function () {
     if (!window.THREE) { document.body.innerHTML = '<p style="color:#fff;padding:40px">Не удалось загрузить lib/three.min.js</p>'; return; }

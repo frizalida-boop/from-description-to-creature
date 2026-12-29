@@ -163,7 +163,12 @@ G.makeTinter = function (p) {
       if (role === 'primary') { m.roughness = sk.roughness; m.metalness = sk.metalness; }
     }
     if (role === 'primary' && m.color) { m.color.multiply(new THREE.Color(p.colors.primary).convertSRGBToLinear()); G.applyPattern(m, p); }
-    if (role === 'secondary' && m.color) m.color.multiply(new THREE.Color(p.colors.secondary).convertSRGBToLinear());
+    if (role === 'secondary' && m.color) {
+      // перепонка крыла: темнее и ближе к основному цвету, а не яркая пластина
+      const sc = new THREE.Color(p.colors.secondary);
+      if (n.indexOf('membrane') >= 0) { sc.lerp(new THREE.Color(p.colors.primary), 0.55).multiplyScalar(0.6); m.side = THREE.DoubleSide; }
+      m.color.multiply(sc.convertSRGBToLinear());
+    }
     if (m.emissive) {
       if (role === 'eye' && p.glow) { m.emissive = new THREE.Color(p.colors.secondary); m.emissiveIntensity = 1.5; }
       else if (p.glow && role === 'secondary') { m.emissive = new THREE.Color(p.colors.secondary); m.emissiveIntensity = 0.6; }
@@ -220,7 +225,7 @@ G.buildModelFromParts = function (p) {
     const ears = get('ears', sel.ears);
     if (ears && hs.ears) { const piv = at(h, hs.ears); piv.add(cloneOf(ears)); piv.userData.side = 1; piv.userData.type = p.parts.ears; rig.ears.push(piv); }
     const horns = get('horns', sel.horns);
-    if (horns && hs.horns) at(h, hs.horns).add(cloneOf(horns));
+    if (horns && hs.horns) { const hj = at(h, hs.horns); hj.add(cloneOf(horns)); rig.hornJ = [hj]; }
   }
   // ноги, руки, плавники
   const leg = get('leg', sel.leg), arm = get('arm', sel.arm), fin = get('fin', sel.fin);
@@ -240,6 +245,7 @@ G.buildModelFromParts = function (p) {
   if (wings && bs.wings) {
     [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; rig.wings.push(piv); });
   }
+  if (G.applyCustomPlace) G.applyCustomPlace(p, rig, { tails: rig.tails, wings: rig.wings, horns: rig.hornJ || [], ears: rig.ears, legs: rig.legs.map(l => l.pivot) });
   body.traverse(o => { if (/^seg__\d+__u\d+$/.test(o.name)) rig.segments.push(o); });
   rig.segments.sort((a, b) => +a.name.split('__')[1] - +b.name.split('__')[1]);
 
@@ -303,7 +309,11 @@ G.buildNpcModel = function (p) {
   if (p.parts.horns && p.parts.horns !== 'none' && socks.horns && sel.horns) { const h = partClone('horns', sel.horns); if (h) { const m = mount(socks.horns); h.scale.setScalar(bones.head.scale.x); m.add(h); } }
   const ownWings = !!bones.wing_l_0 || src.id === 'butterfly';
   if (p.parts.wings && !ownWings && socks.wings && sel.wings) {
-    [-1, 1].forEach(sd => { const w = partClone('wings', sel.wings); if (!w) return; const m = mount(socks.wings); const piv = new THREE.Group(); m.add(piv); if (sd < 0) w.scale.x = -1; piv.add(w); piv.userData.side = sd; rig.wings.push(piv); });
+    // размах крыльев ≈ 2.2 длины тела (как у летающих животных)
+    group.updateMatrixWorld(true);
+    const bb = new THREE.Box3(); inst.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+    const bodyLen = Math.max(0.2, bb.getSize(new THREE.Vector3()).z);
+    [-1, 1].forEach(sd => { const w = partClone('wings', sel.wings); if (!w) return; const wx = new THREE.Box3().setFromObject(w).getSize(new THREE.Vector3()).x || 1; w.scale.setScalar(G.clamp(1.1 * bodyLen / wx, 0.4, 4)); const m = mount(socks.wings); const piv = new THREE.Group(); m.add(piv); if (sd < 0) w.scale.x *= -1; piv.add(w); piv.userData.side = sd; rig.wings.push(piv); });
   }
   if (p.glow || p.element === 'fire') {
     const sm = new THREE.SpriteMaterial({ map: G.glowTexture(), color: p.element === 'fire' ? 0xff8a3a : p.colors.secondary, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45 });

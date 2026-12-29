@@ -278,6 +278,7 @@ const END = ['', 'к', 'н', 'ра', 'ша', 'ля', 'ри', 'ка', 'ми', 'ф
 
 G.colorHex = function (name) { const c = G.COLOR_WORDS.find(x => x.name === name); return c ? c.hex : null; };
 
+G.makeName = function (nr) { return nr.pick(SYL) + nr.pick(SYL).toLowerCase() + nr.pick(END); };
 G.buildPassport = function (intent, text, seed) {
   const r = G.rng(G.hash(G.norm(text) + '|' + seed));
   const sp = G.SPECIES.find(s => s.id === intent.species) || G.SPECIES[Math.floor(r() * G.SPECIES.length)];
@@ -385,7 +386,7 @@ G.buildPassport = function (intent, text, seed) {
   let name = intent.name;
   if (!name) {
     const nr = G.rng(G.hash((intent.decor[0] || '') + '|' + text + '|' + seed));
-    name = nr.pick(SYL) + nr.pick(SYL).toLowerCase() + nr.pick(END);
+    name = G.makeName(nr);
     if (intent.decor[0] && nr.chance(0.5)) {
       const d = intent.decor[0];
       name = d.charAt(0).toUpperCase() + d.slice(1, 3) + nr.pick(END || ['']);

@@ -48,6 +48,7 @@ G.Creature = function (game, passport, opts) {
       lostT: 0, fleeFrom: null, abilityT: 2 + r() * 3, petCd: 0, escapedMsg: false, helpT: 0, r,
     };
   }
+  G.Life.init(this, opts);
   this.hp = this.maxHp();
   this.en = this.maxEn();
   G.Survival.initNeeds(this, opts.needs);
@@ -57,10 +58,10 @@ G.Creature = function (game, passport, opts) {
 const C = G.Creature.prototype;
 
 C.stat = function (s) { return this.p.stats[s] + this.alloc[s]; };
-C.maxHp = function () { return Math.round(60 + this.stat('health') * 14); };
+C.maxHp = function () { return Math.round((60 + this.stat('health') * 14) * G.growPower(this.growth == null ? 1 : this.growth)); };
 C.maxEn = function () { return Math.round(50 + this.stat('energy') * 10); };
 C.speed = function () { return 3.0 + this.stat('speed') * 0.48 + (this.p.size > 1.2 ? 0.4 : 0); };
-C.atk = function () { return (4 + this.stat('attack') * 2.2) * (this.hunger < 20 || this.thirst < 20 ? 0.8 : 1); };
+C.atk = function () { return (4 + this.stat('attack') * 2.2) * G.growPower(this.growth == null ? 1 : this.growth) * (this.hunger < 20 || this.thirst < 20 ? 0.8 : 1); };
 C.maxSt = function () { return Math.round(60 + this.stat('speed') * 5 + this.stat('energy') * 3 + (this.p.body === 'bird' ? 15 : 0) + (this.p.body === 'fish' ? 20 : 0)); };
 C.defMult = function () { return 1 - Math.min(0.6, this.stat('defense') * 0.045); };
 C.hasLight = function () { return this.p.glow || this.buff.aura > 0 || this.p.element === 'fire'; };
@@ -177,6 +178,7 @@ C.useAbility = function (id) {
   const a = G.ABILITY_BY_ID[id];
   if (a && a.kind === 'fly' && this.buff.fly > 0) { this.endFlight(); return true; }
   if (a && (a.kind === 'grab' || a.kind === 'latch') && this.grip) { G.Grapple.release(this, true); return true; }
+  if (a && a.kind === 'fly' && !G.Life.canFly(this)) { if (this.isPlayer) this.game.ui.toast('Ты ещё слишком мал, чтобы летать: крылья окрепнут к 25% роста (сейчас ' + Math.floor(this.growth * 100) + '%)', 'warn', 2.5); return false; }
   if (this.heldBy) { if (this.isPlayer) this.game.ui.toast('Сначала вырвись: жми ' + G.keyName(G.Input.bindings.jump), 'warn', 1); return false; }
   if (!this.canUse(id)) {
     if (this.isPlayer && a) this.game.ui.toast(this.cds[id] > 0 ? a.name + ': перезарядка' : 'Мало энергии', 'warn', 0.8);
@@ -341,6 +343,7 @@ C.endFlight = function () {
 // ---------- Обновление (общая физика) ----------
 C.updateCommon = function (dt, wantDir, speedMul) {
   const game = this.game;
+  if (!this.dead) G.Life.tick(this, dt);
   for (const k in this.cds) if (this.cds[k] > 0) this.cds[k] -= dt;
   for (const k in this.status) if (this.status[k] > 0) this.status[k] -= dt;
   for (const k in this.buff) if (this.buff[k] > 0) this.buff[k] -= dt;
@@ -624,6 +627,9 @@ C.decide = function (dP) {
 
   // Друг: следует за игроком и помогает в бою.
   if (w.isFriend) {
+    if (G.Life.babyThink(this)) return;
+    // ночью стая собирается у логова, если игрок рядом с ним
+    if (game.den && world.isNight() && G.dist2(player.pos.x, player.pos.z, game.den.x, game.den.z) < 30 && w.state !== 'attack') { w.home = { x: game.den.x, z: game.den.z }; if (w.state !== 'eat' && w.state !== 'forage') w.state = 'wander'; return; }
     const enemy = player.combatTarget && !player.combatTarget.dead && player.combatTarget.wild && !player.combatTarget.wild.isFriend ? player.combatTarget : null;
     if (enemy && G.dist2(enemy.pos.x, enemy.pos.z, player.pos.x, player.pos.z) < 16) {
       if (w.state !== 'attack') {

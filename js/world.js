@@ -72,6 +72,13 @@ G.heightAt = function (x, z) {
     const d = Math.hypot(x - P[0], z - P[1]);
     if (d < P[2] + 3) h = G.lerp(h, P[3] + (G.noise2(x * 0.3, z * 0.3) - 0.5) * 1.2, smooth(P[2] + 2.5, P[2], d));
   }
+  // уступы на склонах гор: ровные полки с обрывом за спиной
+  for (const L of G.LEDGES) {
+    const d = Math.hypot(x - L.x, z - L.z);
+    let k = d < L.r + 3 ? smooth(L.r + 3, L.r, d) : 0;
+    if (L.cave) { const dc = Math.hypot(x - L.cx, z - L.cz); if (dc < L.cr + 1.2) k = Math.max(k, smooth(L.cr + 1.2, L.cr, dc)); }
+    if (k > 0) h = G.lerp(h, L.h + (G.noise2(x * 0.4, z * 0.4) - 0.5) * 0.25, k);
+  }
   // река
   const dr = G.riverDist(x, z);
   if (dr < 11) { const k = smooth(11, 3.5, dr); const bed = G.WATER_Y - 2 + (dr / 11) * (dr / 11) * 3; h = h * (1 - k) + Math.min(h, bed) * k; }
@@ -94,6 +101,34 @@ G.inWater = (x, z) => G.heightAt(x, z) < G.WATER_Y - 0.3;
 
 // ---------- Библиотека моделей (instancing) ----------
 // prop = { parts: [{ geo, mat, name }], collide, glow, berries, height }
+// Уступы считаем один раз по исходному рельефу: высоко, на крутых склонах, не ближе 20 м друг к другу.
+G.LEDGES = [];
+(function () {
+  const M = G.ZONES.mountains, cand = [];
+  for (let gx = -100; gx <= 100; gx += 6) for (let gz = -100; gz <= 100; gz += 6) {
+    const x = M.x + gx, z = M.z + gz;
+    if (Math.hypot(gx, gz) > 95 || Math.hypot(x, z) > G.WORLD_R - 25 || G.zoneAt(x, z) !== 'mountains') continue;
+    if (G.PILLARS.some(P => Math.hypot(P[0] - x, P[1] - z) < P[2] + 14)) continue;
+    const h = G.heightAt(x, z);
+    if (h < 11) continue;
+    const gxh = G.heightAt(x + 2, z) - G.heightAt(x - 2, z), gzh = G.heightAt(x, z + 2) - G.heightAt(x, z - 2);
+    const slope = Math.hypot(gxh, gzh) / 4;
+    if (slope < 0.35 || slope > 2.2) continue;
+    const gl = Math.hypot(gxh, gzh);
+    cand.push({ x, z, h, score: h + slope * 6, out: { x: -gxh / gl, z: -gzh / gl } });
+  }
+  cand.sort((a, b) => b.score - a.score);
+  for (const c of cand) {
+    if (G.LEDGES.length >= 10) break;
+    if (G.LEDGES.some(L => Math.hypot(L.x - c.x, L.z - c.z) < 18)) continue;
+    const cave = G.LEDGES.length % 2 === 0;
+    // у пещеры полка выдвинута вперёд, а сама пещера уходит в склон
+    const L = { x: c.x + (cave ? c.out.x * 3 : 0), z: c.z + (cave ? c.out.z * 3 : 0), h: c.h - 0.5, r: 5.5, out: c.out, cave };
+    if (cave) { L.cx = c.x - c.out.x * 2.5; L.cz = c.z - c.out.z * 2.5; L.cr = 4.5 * 1.25 + 0.3; }
+    G.LEDGES.push(L);
+  }
+})();
+
 G.PropLib = function () {
   this.props = {};
   const root = G.Assets && G.Assets.map;
@@ -322,6 +357,31 @@ G.World = function (scene, quality) {
     this.caves.push({ x, z, r: R * 0.8 });
     this.landmarks.push({ name: 'Пещера', zone: G.zoneAt(x, z), x, z, r: 6, cave: true });
   }
+  this.nests = [];
+  // уступы в горах: гнёзда и пещеры внутри склона, вход смотрит наружу
+  for (const L of G.LEDGES) {
+    if (L.cave) {
+      const s = 1.25, rot = Math.atan2(L.out.x, L.out.z), R = 4.5 * s;
+      const cx = L.cx, cz = L.cz;
+      put('cave_0', cx, cz, s, { rot, y: L.h - 0.3, noCollide: true });
+      for (let k = 0; k < 10; k++) {
+        const a = Math.PI * 0.62 + k / 9 * Math.PI * 0.76;
+        const lx = Math.sin(a) * R, lz = Math.cos(a) * R;
+        this.addCollider(cx + lx * Math.cos(rot) + lz * Math.sin(rot), cz - lx * Math.sin(rot) + lz * Math.cos(rot), 1);
+      }
+      // тёмный ход вглубь горы
+      const hole = new THREE.Mesh(new THREE.CircleGeometry(R * 0.62, 14, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x050607, fog: true }));
+      hole.position.set(cx - L.out.x * R * 0.55, L.h - 0.3, cz - L.out.z * R * 0.55); hole.rotation.y = rot; hole.scale.y = 0.85;
+      scene.add(hole);
+      this.caves.push({ x: cx, z: cz, r: R * 0.8, ledge: true });
+      this.landmarks.push({ name: 'Пещера в скале', zone: 'mountains', x: cx, z: cz, r: 6, cave: true });
+    } else {
+      put('nest', L.x + L.out.x * 1.5, L.z + L.out.z * 1.5, r.range(1, 1.3), { y: L.h });
+      this.landmarks.push({ name: 'Уступ', zone: 'mountains', x: L.x, z: L.z, r: 6 });
+    }
+    this.nests.push({ x: L.x, z: L.z, y: L.h });
+    for (let k = 0; k < 2; k++) { const a = Math.atan2(-L.out.z, -L.out.x) + (k - 0.5) * 1.4; put('rock_' + (k * 2), L.x + Math.cos(a) * L.r * 0.9, L.z + Math.sin(a) * L.r * 0.9, r.range(0.8, 1.2), { noCollide: true }); }
+  }
   // Деревья и всё остальное по зонам: [prop, плотность на 1000 м², масштаб]
   const flora = {
     forest: [['pine_0', 9, 0.8, 1.4], ['pine_1', 6, 0.8, 1.3], ['pine_2', 6, 0.8, 1.4], ['oak_0', 2, 0.8, 1.3], ['oak_1', 1.5, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
@@ -433,7 +493,6 @@ G.World = function (scene, quality) {
     put('kelp', p.x, p.z, r.range(0.8, 1.6) * Math.min(1.6, (G.WATER_Y - h) / 5), { noCollide: true }); i++;
   }
   // пещеры (для норных) и гнёзда на столбах (для летунов)
-  this.nests = [];
   for (const P of G.PILLARS) {
     const top = G.heightAt(P[0], P[1]);
     put('nest', P[0] + r.range(-1, 1), P[1] + r.range(-1, 1), r.range(1, 1.4), { y: top });

@@ -159,7 +159,7 @@ G.Survival = {
     c.hunger = Math.max(0, c.hunger - dt * 100 / 300 * k);
     if (!fishy && !(water && c.p.body === 'fish')) c.thirst = Math.max(0, c.thirst - dt * 100 / 260 * k);
     if (c.hunger < 20 || c.thirst < 20) mul *= 0.82;
-    if (c.hunger <= 0 || c.thirst <= 0) {
+    if ((c.hunger <= 0 || c.thirst <= 0) && !(c.wild && c.wild.isBaby)) {
       c.hp -= c.maxHp() * 0.012 * dt * ((c.hunger <= 0) + (c.thirst <= 0));
       if (c.hp <= 0 && !c.dead) { c.hp = 0; game.onDefeated(c, null); }
     } else if (c.hunger > 70 && c.thirst > 70 && !(c.lastHurtT != null && game.time - c.lastHurtT < 5)) {
@@ -260,6 +260,8 @@ G.Survival = {
       if (f.kind !== 'water' && pl.hunger >= 99) { game.ui.toast('Ты уже сыт', 'info', 1); return true; }
       this.bite(pl, f);
       if (f.src && f.src.isCarcass) this.callFriendsToEat(game, f);
+      // детёныши рядом едят вместе с тобой
+      if (f.kind !== 'water') for (const w of game.wilds) if (w.wild.isBaby && !w.dead && w.pos.distanceTo(pl.pos) < 10 && w.hunger < 95) { w.hunger = Math.min(100, w.hunger + 10); game.fx.hearts(w); }
       return true;
     }
     // ничего подходящего: подсказка про диету
@@ -346,7 +348,7 @@ G.Survival = {
       if (!f || (f.src && ((f.src.meat != null && f.src.meat <= 0) || (f.src.count != null && f.src.count <= 0) || f.src.removed))) { w.state = w.isFriend ? 'follow' : 'wander'; return null; }
       const tx = f.src && f.src.pos ? f.src.pos.x : f.x, tz = f.src && f.src.pos ? f.src.pos.z : f.z;
       const stop = (f.kind === 'water' ? 0.6 : 1.4) + c.rig.radius;
-      if (!towards(tx, tz, stop)) { w.state = 'eat'; w.eatT = 7; w.biteT = 0.4; }
+      if (!towards(tx, tz, stop)) { if (f.kind === 'nest') { G.Life.npcLay(c); w.state = 'follow'; w.food = null; return null; } w.state = 'eat'; w.eatT = 7; w.biteT = 0.4; }
       w.forageT = (w.forageT || 0) + dt;
       if (w.forageT > 40) { w.forageT = 0; w.state = 'wander'; }
       return { mul: c.hunger < 15 || c.thirst < 15 ? 0.9 : 0.55 };
@@ -391,7 +393,7 @@ G.Carcass = {
     rig.bodyG.position.set(side * -0.0, rig.radius * 0.45 / Math.max(0.3, c.p.size), 0);
     rig.mats.forEach(m => { if (m.color) { m.userData.liveColor = m.color.clone(); m.color.multiplyScalar(0.72); } if (m.emissive) m.emissiveIntensity = 0; });
     if (rig.halo) rig.halo.visible = false;
-    rig.group.scale.setScalar(1);
+    rig.group.scale.setScalar(c.gScale || 1);
     if (k.fish && k.pos.y < G.WATER_Y) k.pos.y = G.WATER_Y - 0.1;
     game.carcasses.push(k);
     return k;

@@ -102,6 +102,7 @@ GP.teardown = function () {
   this.wilds.forEach(w => w.dispose());
   if (this.player) this.player.dispose();
   if (this.carcasses) this.carcasses.forEach(k => G.Carcass.dispose(this, k));
+  if (this.scene) G.Life.clear(this);
   this.wilds = []; this.projectiles = []; this.decoys = []; this.smokes = []; this.respawnQueue = []; this.carcasses = [];
   this.scene = null; this.player = null;
 };
@@ -112,7 +113,7 @@ GP.startNew = async function (passport) {
   try { await G.Drawn.prepare(passport); } catch (e) { console.warn(e); }
   this.buildScene();
   this.discovered = []; this.food = 2; this.time = 0;
-  this.player = new G.Creature(this, passport, { player: true, x: 0, z: 0, yaw: Math.PI });
+  this.player = new G.Creature(this, passport, { player: true, x: 0, z: 0, yaw: Math.PI, growth: 0, sex: passport.sex });
   this.player.points = 0;
   this.camYaw = Math.PI;
   await this.spawnInitialWilds(null);
@@ -121,6 +122,7 @@ GP.startNew = async function (passport) {
   this.ui.toast('Собирай ягоды с кустов, чтобы угощать (F).', 'info', 6);
   const D = G.DIETS[passport.diet];
   this.ui.toast('Следи за голодом и жаждой. ' + D.icon + ' ' + passport.name + ' — ' + D.name.toLowerCase() + ': ' + D.desc + '. Пить можно из озёр, рек и луж. Shift — бег.', 'info', 8);
+  this.ui.toast('Ты только родился! Ешь, чтобы расти: через 10 минут станешь взрослым. ' + (passport.sex === 'f' ? 'Взрослой самкой ты сможешь вить гнездо (N) и откладывать яйца.' : 'С 50% роста самец может построить логово для стаи (H), а гнездо (N) — в любом возрасте.'), 'info', 9);
   this.save();
 };
 
@@ -163,11 +165,13 @@ GP.findLand = function (x, z) {
 
 GP.spawnWild = async function (text, seed, opts) {
   opts = opts || {};
-  const res = await G.AI.create(text, seed, this.settings);
+  const res = opts.passport ? { passport: opts.passport } : await G.AI.create(text, seed, this.settings);
+  if (opts.passport && opts.passport.drawing) { try { await G.Drawn.prepare(opts.passport); } catch (e) { delete opts.passport.drawing; } }
   if (!this.scene) return;
   const p = res.passport;
   // у диких своя раскраска: цвета, узор и шкура
-  if (opts.look) { Object.assign(p, { colors: opts.look.colors || p.colors, pattern: opts.look.pattern, skin: opts.look.skin || p.skin }); }
+  if (opts.passport) { /* детёныш игрока: окраска своя */ }
+  else if (opts.look) { Object.assign(p, { colors: opts.look.colors || p.colors, pattern: opts.look.pattern, skin: opts.look.skin || p.skin }); }
   else G.randomLook(p, G.rng(G.hash(text + '#look#' + seed)), 0.45);
   let x = opts.x, z = opts.z;
   const pp = this.player ? this.player.pos : { x: 0, z: 0 };
@@ -183,7 +187,7 @@ GP.spawnWild = async function (text, seed, opts) {
   }
   // норные живут у пещер, летуны — в гнёздах на столбах
   const W = this.world, hr = G.rng(G.hash(text + '#home#' + seed));
-  if (!opts.home && !opts.look && !opts.near && W && Math.hypot(x, z) > 30) {
+  if (!opts.home && !opts.look && !opts.near && !opts.passport && W && Math.hypot(x, z) > 30) {
     const burrow = ['worm', 'mouse', 'hedgehog', 'bat', 'spider', 'snake', 'gnome', 'rabbit', 'fox'].indexOf(p.species) >= 0;
     const flier = p.body === 'bird' || ['bat', 'dragon', 'phoenix', 'owl'].indexOf(p.species) >= 0;
     if (burrow && W.caves.length && hr() < 0.4) { const c = hr.pick(W.caves); x = c.x + (hr() - 0.5) * 8; z = c.z + (hr() - 0.5) * 8; opts.home = { x: c.x, z: c.z }; }
@@ -192,8 +196,9 @@ GP.spawnWild = async function (text, seed, opts) {
   if (G.inWater(x, z) && p.body !== 'fish') { const s = this.findLand(x, z); x = s.x; z = s.z; }
   const lvlBase = this.player ? this.player.level : 1;
   const level = opts.level || Math.max(1, Math.round(lvlBase * 0.7 + Math.hypot(x, z) / 45 + G.rng(seed)() - 0.4));
-  const w = new G.Creature(this, p, { x, z, level, yaw: Math.random() * 6, friend: opts.friend || 0, isFriend: opts.isFriend });
+  const w = new G.Creature(this, p, { x, z, level, yaw: Math.random() * 6, friend: opts.friend || 0, isFriend: opts.isFriend, growth: opts.growth, sex: opts.sex });
   if (opts.home) w.wild.home = opts.home;
+  if (opts.baby) w.wild.isBaby = true;
   this.wilds.push(w);
   return w;
 };
@@ -211,9 +216,9 @@ GP.save = function () {
   const pl = this.player;
   const data = {
     v: 1, savedAt: Date.now(), passport: pl.p, level: pl.level, xp: pl.xp, points: pl.points || 0, alloc: pl.alloc,
-    abilities: pl.abilities, equipped: pl.equipped, food: this.food, needs: { hunger: Math.round(pl.hunger), thirst: Math.round(pl.thirst) }, pos: { x: pl.pos.x, z: pl.pos.z }, yaw: pl.yaw,
+    abilities: pl.abilities, equipped: pl.equipped, food: this.food, needs: { hunger: Math.round(pl.hunger), thirst: Math.round(pl.thirst) }, growth: pl.growth, sex: pl.sex, life: G.Life.save(this), pos: { x: pl.pos.x, z: pl.pos.z }, yaw: pl.yaw,
     discovered: this.discovered, unlocked: pl.unlocked || [], dayTime: this.world.dayTime,
-    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin } })),
+    wilds: this.wilds.filter(w => !w.dead).map(w => ({ text: w.p.originalText || w.p.text, seed: w.p.seed, level: w.level, friend: Math.round(w.wild.friend), isFriend: w.wild.isFriend, x: w.pos.x, z: w.pos.z, home: w.wild.home, look: { colors: w.p.colors, pattern: w.p.pattern, skin: w.p.skin }, growth: w.growth, sex: w.sex, baby: !!w.wild.isBaby, passport: w.p.child ? w.p : undefined })),
   };
   try { localStorage.setItem(G.SAVE_KEY, JSON.stringify(data)); this.lastSave = this.time; return true; } catch (e) { return false; }
 };
@@ -227,11 +232,12 @@ GP.loadGame = async function () {
   this.buildScene();
   this.discovered = d.discovered || []; this.food = d.food || 0; this.time = 0;
   if (d.dayTime != null) this.world.dayTime = d.dayTime;
-  this.player = new G.Creature(this, d.passport, { player: true, x: d.pos.x, z: d.pos.z, yaw: d.yaw, level: d.level, alloc: d.alloc, abilities: d.abilities, equipped: d.equipped, needs: d.needs });
+  this.player = new G.Creature(this, d.passport, { player: true, x: d.pos.x, z: d.pos.z, yaw: d.yaw, level: d.level, alloc: d.alloc, abilities: d.abilities, equipped: d.equipped, needs: d.needs, growth: d.growth == null ? 1 : d.growth, sex: d.sex || d.passport.sex || 'm' });
   this.player.xp = d.xp; this.player.points = d.points; this.player.unlocked = d.unlocked || [];
   this.player.hp = this.player.maxHp();
   this.camYaw = d.yaw || 0;
   await this.spawnInitialWilds(d.wilds);
+  G.Life.load(this, d.life);
   this.enterPlay();
   this.ui.toast('Игра загружена. С возвращением, ' + d.passport.name + '!', 'good', 3);
   return true;
@@ -329,7 +335,9 @@ GP.becomeFriend = function (w) {
 GP.interact = function () {
   const pl = this.player;
   if (pl.heldBy) return;
+  if (G.Life.tryLay(this)) return;
   const w = this.nearestWild(pl.pos, 3.8, (x) => !(x.wild.state === 'attack' && x.wild.target === pl));
+  if (w && w.wild.isBaby && w.growth < 0.75) { G.Life.feedBaby(this, w); return; }
   if (G.Survival.promptFor(pl) && (!w || pl.hunger < 50 || pl.thirst < 50) && G.Survival.playerEat(pl)) return;
   if (!w) {
     if (G.Survival.playerEat(pl)) return;
@@ -366,7 +374,8 @@ GP.onDefeated = function (c, from) {
       c.dead = false; c.hp = c.maxHp(); c.en = c.maxEn(); c.stam = c.maxSt();
       c.hunger = Math.max(c.hunger, 60); c.thirst = Math.max(c.thirst, 60);
       if (c.grip) G.Grapple.release(c, false); if (c.heldBy && c.heldBy.grip) G.Grapple.release(c.heldBy, false); c.heldBy = null;
-      c.pos.set(0, G.heightAt(0, 0), 0); c.vel.set(0, 0, 0);
+      const home = this.den || { x: 0, z: 0 };
+      c.pos.set(home.x, G.heightAt(home.x, home.z), home.z); c.vel.set(0, 0, 0);
       for (const k in c.status) c.status[k] = 0;
       this.wilds.forEach(w => { if (!w.wild.isFriend) { w.wild.hostile = false; w.wild.state = 'wander'; w.wild.target = null; } });
     }, 2500);
@@ -492,6 +501,8 @@ GP.updatePlayer = function (dt) {
     }
   });
   if (I.pressed('interact')) this.interact();
+  if (I.pressed('nest')) G.Life.startPlace(this, 'nest');
+  if (I.pressed('den')) G.Life.startPlace(this, 'den');
   pl.updateCommon(dt, dir, mul);
 
   // ягоды
@@ -572,7 +583,7 @@ GP.loop = function (t) {
 GP.step = function (dt) {
   this.time += dt;
   const I = G.Input;
-  if (I.pressed('pause')) { this.ui.openPause(); return; }
+  if (I.pressed('pause')) { if (this.placing) { G.Life.cancelPlace(this); } else { this.ui.openPause(); return; } }
   if (I.pressed('card')) { this.ui.openCard(); return; }
   this.updatePlayer(dt);
   for (const w of this.wilds) {
@@ -651,6 +662,7 @@ GP.step = function (dt) {
     }
   }
   G.Carcass.update(this, dt);
+  G.Life.update(this, dt);
   this.world.update(dt, pl.pos.x, pl.pos.z);
   this.updateCamera(dt);
   this.fx.update(dt, this.camera);

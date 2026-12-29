@@ -1,0 +1,137 @@
+// Конструктор: существо из готовых частей — тело, голова, ноги, хвост, крылья, рога, уши;
+// их место и размер, узор, шкура и цвета. Характер и способности берутся из описания.
+'use strict';
+
+G.PART_NAMES = {
+  // тела
+  ape: 'обезьянье', colossus: 'великан', slender: 'тонкое', heron: 'цапля', owlish: 'совиное', raptor: 'хищной птицы',
+  carp: 'карп', eel: 'угорь', octo: 'осьминог', beetle: 'жук', moth: 'мотылёк', spider: 'паук',
+  crawler: 'ползун', drake: 'дракон', feline: 'кошачье', hare: 'заячье', heavy: 'массивное', lean: 'поджарое', shelled: 'с панцирем', stag: 'оленье',
+  python: 'питон', wyrm: 'змей',
+  // головы
+  anuran: 'лягушачья', avian: 'птичья', canine: 'собачья', cervine: 'оленья', mantid: 'богомол', monolith: 'каменная', piscine: 'рыбья',
+  rodent: 'грызун', saurian: 'ящер', serpent: 'змеиная', simian: 'обезьянья', strigine: 'совиная', sylvan: 'лесная', ursine: 'медвежья', vulpine: 'лисья',
+  // уши, рога
+  frills: 'гребни', long: 'длинные', pointed: 'острые', round: 'круглые', small: 'маленькие', tall: 'высокие', tufted: 'с кисточками',
+  antlers: 'оленьи', crown: 'корона', ram: 'бараньи', spiral: 'витой рог', twin: 'два рога',
+  // хвосты
+  fan: 'веер', fishtail: 'рыбий', plume: 'пушистый', puff: 'помпон', reptile: 'ящериный', spade: 'с пикой', stub: 'короткий', whip: 'хлыст',
+  // крылья
+  feathered: 'перьевые', gossamer: 'прозрачные', leather: 'кожистые',
+  // ноги, руки
+  arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
+};
+G.BODY_NAMES = { quadruped: 'четвероногое', bird: 'птица', serpent: 'змея', fish: 'рыба', insect: 'насекомое', biped: 'двуногое' };
+G.SKIN_NAMES = { fur: 'мех', feathers: 'перья', scales: 'чешуя', shell: 'панцирь', stone: 'камень', crystal: 'кристалл', metal: 'металл', slime: 'слизь' };
+
+G.Builder = {
+  SLOTS: [
+    ['head', 'Голова'], ['leg', 'Ноги'], ['arm', 'Руки'], ['fin', 'Плавники'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'],
+  ],
+  // место (вперёд/назад, вверх/вниз) и размер для частей
+  PLACE: [['head', 'Голова'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['legs', 'Ноги']],
+  OPTIONAL: { tail: 1, wings: 1, horns: 1, ears: 1, arm: 1, fin: 1 },
+
+  init(ui) {
+    if (this.ready) return true;
+    const A = G.Assets;
+    if (!A || !A.ready) return false;
+    this.ui = ui;
+    const box = document.getElementById('build-box');
+    const bodies = Object.keys(A.bySlot).filter(s => s.startsWith('body_'));
+    let h = '<div class="build-grid">';
+    h += '<label>Тело<select id="b-body">' + bodies.map(s => A.bySlot[s].map(x => '<option value="' + s.slice(5) + '|' + x.id + '">' + G.BODY_NAMES[s.slice(5)] + ' · ' + (G.PART_NAMES[x.id] || x.id) + '</option>').join('')).join('') + '</select></label>';
+    for (const [slot, name] of this.SLOTS) h += '<label>' + name + '<select id="b-' + slot + '" data-slot="' + slot + '"></select></label>';
+    h += '<label>Шкура<select id="b-skin">' + Object.keys(G.SKIN_NAMES).filter(k => A.skins[k]).map(k => '<option value="' + k + '">' + G.SKIN_NAMES[k] + '</option>').join('') + '</select></label>';
+    h += '<label>Узор<select id="b-pattern">' + Object.keys(G.PATTERNS).map(k => '<option value="' + k + '">' + G.PATTERNS[k] + '</option>').join('') + '</select></label>';
+    h += '<label class="cols">Цвета<span><input id="b-c0" type="color" value="#c0702a" title="Основной"><input id="b-c1" type="color" value="#f2d0a0" title="Второй"><input id="b-c2" type="color" value="#3a2418" title="Узор"></span></label>';
+    h += '<label>Размер<input id="b-size" type="range" min="0.6" max="2" step="0.05" value="1"></label>';
+    h += '</div><h4>Где части тела</h4><div class="build-place"><div class="pl-row note"><span></span><span>назад ↔ вперёд</span><span>вниз ↔ вверх</span><span>размер</span></div>';
+    for (const [k, name] of this.PLACE) {
+      h += '<div class="pl-row" data-k="' + k + '"><span>' + name + '</span>' + (k === 'legs' ? '<span></span><span></span>' : '');
+      if (k !== 'legs') h += '<input type="range" data-a="z" min="-0.5" max="0.5" step="0.02" value="0" title="вперёд / назад"><input type="range" data-a="y" min="-0.4" max="0.4" step="0.02" value="0" title="вверх / вниз">';
+      h += '<input type="range" data-a="s" min="0.5" max="' + (k === 'wings' ? 2.2 : 1.8) + '" step="0.05" value="1" title="размер"></div>';
+    }
+    h += '</div><div class="note">Ниже опиши характер и способности — например, «смелый, дышит огнём».</div>';
+    box.innerHTML = h;
+    const sel = document.getElementById('b-body');
+    sel.value = 'quadruped|feline';
+    sel.addEventListener('change', () => { this.fillSlots(); this.changed(); });
+    box.querySelectorAll('select:not(#b-body), input').forEach(el => el.addEventListener('input', () => this.changed()));
+    this.fillSlots();
+    const pick = (id, v) => { const s = document.getElementById(id); if ([...s.options].some(o => o.value === v)) s.value = v; };
+    pick('b-head', 'feline'); pick('b-leg', 'clawed'); pick('b-tail', 'plume'); pick('b-ears', 'pointed'); pick('b-skin', 'fur');
+    this.ready = true;
+    return true;
+  },
+  fillSlots() {
+    const A = G.Assets, body = document.getElementById('b-body').value.split('|')[0];
+    for (const [slot] of this.SLOTS) {
+      const s = document.getElementById('b-' + slot), old = s.value;
+      const list = (A.bySlot[slot] || []).filter(x => !x.bodies.length || x.bodies.indexOf(body) >= 0);
+      const none = this.OPTIONAL[slot] ? '<option value="">нет</option>' : '';
+      s.innerHTML = none + list.map(x => '<option value="' + x.id + '">' + (G.PART_NAMES[x.id] || x.id) + '</option>').join('');
+      if ([...s.options].some(o => o.value === old)) s.value = old;
+      else s.value = this.OPTIONAL[slot] && slot !== 'tail' && !(slot === 'arm' && body === 'biped') && !(slot === 'fin' && body === 'fish') ? '' : (list[0] ? list[0].id : '');
+      s.closest('label').classList.toggle('hidden', !list.length);
+    }
+  },
+  state() {
+    const v = (id) => document.getElementById(id).value;
+    const [body, bodyId] = v('b-body').split('|');
+    const parts = { npc: null, body: bodyId };
+    for (const [slot] of this.SLOTS) parts[slot] = v('b-' + slot) || null;
+    const place = {};
+    document.querySelectorAll('#build-box .pl-row').forEach(r => { const o = {}; r.querySelectorAll('input').forEach(i => { o[i.dataset.a] = +i.value; }); place[r.dataset.k] = o; });
+    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size') };
+  },
+  // Переносит выбор конструктора в паспорт (характер, статы и способности — из описания).
+  apply(base) {
+    const s = this.state(), p = JSON.parse(JSON.stringify(base));
+    delete p.drawing;
+    const hex = (c) => parseInt(c.slice(1), 16);
+    p.body = s.body;
+    p.parts3d = s.parts;
+    p.parts = Object.assign({}, p.parts, {
+      wings: !!s.parts.wings, batWings: s.parts.wings === 'leather' || s.parts.wings === 'drake',
+      tail: s.parts.tail ? (s.parts.tail === 'stub' ? 'stub' : s.parts.tail === 'plume' ? 'bushy' : 'long') : 'none',
+      horns: s.parts.horns ? 'two' : 'none', ears: s.parts.ears ? (s.parts.ears === 'long' ? 'long' : s.parts.ears === 'round' ? 'round' : 'pointed') : 'none',
+      shell: s.parts.body === 'shelled', legs: s.body === 'insect' ? 6 : p.parts.legs,
+    });
+    p.custom = s.place;
+    p.skin = s.skin;
+    p.colors = Object.assign({}, p.colors, { primary: hex(s.cols[0]), secondary: hex(s.cols[1]) });
+    p.colorNames = [];
+    p.pattern = s.pattern === 'none' ? { type: 'none' } : { type: s.pattern, color: hex(s.cols[2]), scale: 1 };
+    p.size = s.size;
+    p.speciesName = 'своё существо';
+    p.builder = true;
+    if (s.parts.wings && p.abilities.indexOf('flight') < 0 && p.abilities.length < 3) p.abilities.push('flight');
+    if (!s.parts.wings && s.body !== 'bird') p.abilities = p.abilities.filter(a => a !== 'flight');
+    if (s.body === 'fish' && p.abilities.indexOf('swim') < 0 && p.abilities.length < 3 && G.ABILITY_BY_ID.swim) p.abilities.push('swim');
+    return p;
+  },
+  changed() {
+    const ui = this.ui;
+    clearTimeout(this.t);
+    this.t = setTimeout(() => { if (ui.basePassport && ui.mode === 'build') { ui.passport = this.apply(ui.basePassport); ui.renderPreview(ui.passport); } }, 120);
+  },
+};
+
+// Место и размер частей в сборке из деталей (вызывается из buildModelFromParts).
+G.applyCustomPlace = function (p, rig, parts) {
+  const C = p.custom; if (!C) return;
+  const mv = (o, c) => { if (!o || !c) return; o.position.z += (c.z || 0); o.position.y += (c.y || 0); if (c.s) o.scale.multiplyScalar(c.s); };
+  mv(rig.headG, C.head);
+  parts.tails.forEach(t => mv(t, C.tail));
+  parts.wings.forEach(w => mv(w, C.wings));
+  parts.horns.forEach(h => mv(h, C.horns));
+  parts.ears.forEach(e => mv(e, C.ears));
+  const L = C.legs;
+  if (L && L.s && L.s !== 1 && parts.legs.length) {
+    // длинные ноги поднимают тело, короткие опускают
+    let y = 0; parts.legs.forEach(l => { y += l.parent.position.y; l.scale.multiplyScalar(L.s); });
+    y /= parts.legs.length;
+    rig.bodyG.position.y += y * (L.s - 1);
+  }
+};

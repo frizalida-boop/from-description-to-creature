@@ -430,20 +430,22 @@ def quadruped(cid, species, tags, H=0.7, L=1.2, g=0.17, chest=1.15, nl=0.42, hs=
         for side, sx in (('l', -1), ('r', 1)):
             wy = H + g * 0.6
             w0 = c.j('w0' + side, (sx * g * 0.45, wy, zf - g * 0.15))
-            w1 = c.j('w1' + side, (sx * sp * 0.24, wy + sp * 0.3, zf - g * 0.45))
-            w2 = c.j('w2' + side, (sx * sp * 0.42, wy + sp * 0.58, zf - sp * 0.02))
-            w3 = c.j('w3' + side, (sx * sp * 0.82, wy + sp * 0.66, zf - sp * 0.42))
+            # spread flat like a gliding bat: elbow, wrist forward, leading finger to the tip
+            w1 = c.j('w1' + side, (sx * sp * 0.28, wy + sp * 0.06, zf - g * 0.3))
+            w2 = c.j('w2' + side, (sx * sp * 0.52, wy + sp * 0.08, zf + sp * 0.02))
+            w3 = c.j('w3' + side, (sx * sp * 1.0, wy + sp * 0.02, zf - sp * 0.3))
             n = 'wing_' + side
             c.b(n + '_0', 'w0' + side, 'w1' + side, 'spine_1'); c.b(n + '_1', 'w1' + side, 'w2' + side, n + '_0'); c.b(n + '_2', 'w2' + side, 'w3' + side, n + '_1')
             c.limb(w0, w1, g * 0.3, g * 0.12, 4); c.ball(w1, g * 0.13, 5); c.limb(w1, w2, g * 0.11, g * 0.07, 5)
-            f2 = w2 + V(sx * sp * 0.34, -sp * 0.3, -sp * 0.78); f3 = w2 + V(sx * sp * 0.14, -sp * 0.52, -sp * 0.82)
+            f2 = w2 + V(sx * sp * 0.36, -sp * 0.05, -sp * 0.62); f3 = w2 + V(sx * sp * 0.12, -sp * 0.07, -sp * 0.8)
             for fp in (w3, f2, f3): c.extra(bm_cone(w2, fp, g * 0.045, 8, r2=g * 0.012), PRI, n + '_2')
             c.extra(bm_cone(w2, w2 + V(sx * sp * 0.02, sp * 0.1, sp * 0.06), g * 0.05, 8, bend=(0, 0, sp * 0.03)), HORN, n + '_2')   # thumb claw
             c.extra(bm_cone(w3, w3 + V(sx * sp * 0.04, 0, -sp * 0.05), g * 0.02, 6), HORN, n + '_2')
             tr_ = V(sx * g * 0.5, H + g * 0.35, zb + g * 0.1)
-            pts = [w0 + V(0, -0.01, 0), w1, w2, w3, w3.lerp(f2, 0.5) + V(0, 0, sp * 0.08), f2, f2.lerp(f3, 0.5) + V(sx * sp * 0.03, 0, sp * 0.08), f3, f3.lerp(tr_, 0.5) + V(0, 0, sp * 0.1), tr_]
+            # scalloped trailing edge: membrane sags in between the fingers
+            pts = [w0 + V(0, -0.01, 0), w1, w2, w3, w3.lerp(f2, 0.5) + V(-sx * sp * 0.04, 0, sp * 0.12), f2, f2.lerp(f3, 0.5) + V(-sx * sp * 0.02, 0, sp * 0.12), f3, f3.lerp(tr_, 0.5) + V(0, 0, sp * 0.16), tr_]
             for a_, b_, c_ in ((0, 1, 9), (1, 2, 9), (2, 7, 8), (2, 8, 9), (2, 3, 4), (2, 4, 5), (2, 5, 6), (2, 6, 7)):
-                c.extra(bm_flat([pts[a_], pts[b_], pts[c_]], 0.008), MEMB, [n + '_0', n + '_1', n + '_2', 'spine_1'])
+                c.extra(bm_flat([pts[a_], pts[b_], pts[c_]], 0.016), MEMB, [n + '_0', n + '_1', n + '_2', 'spine_1'])
     if not horns: c.sock('horns', 'head', (0, hy + hs * 0.8, hz + hs * 0.05))
     c.sock('wings', 'spine_1', (0, H + g * 0.9, zf * 0.6))
     c.sock('halo', 'spine_1', (0, H, zm))
@@ -843,7 +845,7 @@ LIB = [
  (quadruped, 'rabbit', 'rabbit', 'prey,agile', dict(H=0.32, L=0.55, g=0.13, chest=1.0, nl=0.12, hs=0.1, sl=0.04, sr=0.05, lt=0.04, tl=0.08, tr=0.06, ears='long', ear_h=0.28, claws=False)),
  (quadruped, 'mouse', 'mouse', 'prey,stealth', dict(H=0.14, L=0.32, g=0.08, chest=1.0, nl=0.04, hs=0.06, sl=0.075, sr=0.025, lt=0.02, tl=0.4, tr=0.012, tup=0.0, ears='round', claws=False)),
  (hedgehog, 'hedgehog', 'hedgehog', 'prey,tough', dict()),
- (quadruped, 'dragon', 'dragon', 'fire,magic,predator', dict(H=0.72, L=1.4, g=0.17, chest=0.85, nl=0.7, neck_up=1.05, hs=0.14, sl=0.27, sr=0.065, lt=0.065, tl=1.35, tr=0.13, tup=-0.03, ears='none', musc=1.2, back_spikes=True, sprawl=0.04, wings=1.35, horns=True, belly_plates=True, neck_r=0.6)),
+ (quadruped, 'dragon', 'dragon', 'fire,magic,predator', dict(H=0.72, L=1.4, g=0.17, chest=0.85, nl=0.7, neck_up=1.05, hs=0.14, sl=0.27, sr=0.065, lt=0.065, tl=1.35, tr=0.13, tup=-0.03, ears='none', musc=1.2, back_spikes=True, sprawl=0.04, wings=1.65, horns=True, belly_plates=True, neck_r=0.6)),
  (quadruped, 'lizard', 'lizard', 'stealth,fire', dict(H=0.28, L=0.9, g=0.12, chest=1.05, nl=0.18, hs=0.09, sl=0.12, sr=0.045, lt=0.035, tl=0.9, tr=0.09, tup=-0.04, ears='none', sprawl=0.08)),
  (turtle, 'turtle', 'turtle', 'tough,water', dict()),
  (frog, 'frog', 'frog', 'water,agile', dict()),
