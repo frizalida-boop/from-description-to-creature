@@ -48,6 +48,7 @@ M = {
     'eye': make_mat('eye', (0.02, 0.02, 0.025), 0.08),
     'horn': make_mat('horn', (0.32, 0.28, 0.24), 0.45),
     'dark': make_mat('dark', (0.05, 0.045, 0.06), 0.6),
+    'horn_ivory': make_mat('horn_ivory', (0.86, 0.82, 0.72), 0.35),
     'secondary_membrane': make_mat('secondary_membrane', (0.75, 0.75, 0.78), 0.55, alpha=0.85),
 }
 
@@ -189,6 +190,8 @@ def quad_body(pid, species, tags, hip, length, girth, neck, chest_up=0.05, belly
     sock(p, 'head', (0, ny + 0.02, nz + 0.04))
     sock(p, 'tail', (0, hip + 0.06, -L * 0.52))
     sock(p, 'wings', (0, hip + girth * 0.9, L * 0.18))
+    sock(p, 'neck', (0, hip + 0.12 + chest_up + neck * 0.35, L * 0.42 + neck * 0.18), scale=(girth / 0.17, girth / 0.17, girth / 0.17))
+    sock(p, 'back', (0, hip + girth * 0.95 + 0.03, 0.0), scale=(girth / 0.17, girth / 0.17, L))
     hy = hip
     w = girth * 0.62
     for i, (x, z) in enumerate([(-w, L * 0.3), (w, L * 0.3), (-w, -L * 0.36), (w, -L * 0.36)]):
@@ -212,6 +215,7 @@ def biped_body(pid, species, tags, hip, torso, width, hunch=0.0, girth=1.0):
     sock(p, 'head', (0, hip + torso + 0.05, 0.06 + hunch * 1.3))
     sock(p, 'tail', (0, hip + 0.02, -0.12))
     sock(p, 'wings', (0, hip + torso * 0.8, -0.08 + hunch))
+    sock(p, 'neck', (0, hip + torso - 0.02, 0.03 + hunch * 1.2), scale=(girth, girth, girth))
     sock(p, 'leg_0', (-w * 0.45, hip, 0), scale=(1, hip, 1))
     sock(p, 'leg_1', (w * 0.45, hip, 0), scale=(1, hip, 1))
     sock(p, 'arm_0', (-w, hip + torso * 0.82, 0.02 + hunch), scale=(1, torso * 0.95, 1))
@@ -229,6 +233,8 @@ def bird_body(pid, species, tags, hip, girth, neck):
     sock(p, 'head', (0, hip + 0.32 + neck, 0.27 + neck * 0.3))
     sock(p, 'tail', (0, hip + 0.1, -0.36))
     sock(p, 'wings', (0, hip + 0.24, 0.06))
+    sock(p, 'neck', (0, hip + 0.28 + neck * 0.6, 0.22 + neck * 0.25), scale=(girth / 0.2, girth / 0.2, girth / 0.2))
+    sock(p, 'back', (0, hip + 0.2 + girth * 0.8, -0.08), scale=(girth / 0.2, girth / 0.2, 0.55))
     sock(p, 'leg_0', (-0.08, hip, 0.0), scale=(1, hip, 1))
     sock(p, 'leg_1', (0.08, hip, 0.0), scale=(1, hip, 1))
     return p
@@ -246,6 +252,7 @@ def serpent_body(pid, species, tags, n, r0, step):
         seg.name = uname('seg__%d' % i)
     sock(p, 'head', (0, r0 * 0.95, step * 0.55))
     sock(p, 'wings', (0, r0 * 1.6, -step * 1.5))
+    sock(p, 'back', (0, r0 * 1.85, -step * 4), scale=(r0 / 0.17, r0 / 0.17, step * 7))
     return p
 
 serpent_body('python', 'snake', 'stealth,poison', 12, 0.16, 0.22)
@@ -302,6 +309,10 @@ def head(pid, species, tags, bodies, skull, snout, eye, ears_at, horns_at, jaw=N
     eyes(p, *eye)
     sock(p, 'ears', ears_at)
     sock(p, 'horns', horns_at)
+    if jaw: m = jaw[-1]; mouth = (0, m[1] + m[3] * 0.2, m[2] - m[3] * 0.8)
+    elif snout: m = snout[-1]; mouth = (0, m[1] - m[3] * 0.7, m[2] - m[3] * 0.5)
+    else: mouth = (0, sz[1] - sr * 0.55, sz[2] + sr * 0.7)
+    sock(p, 'mouth', mouth)
     if extra: extra(p)
     return p
 
@@ -443,6 +454,72 @@ arm('brute', 'strong,tough', 'biped', lambda p: (chain('arm', [(0, 0, 0, 0.1), (
 def fin(pid, build):
     p = part('fin', pid, 'water', '', 'fish'); build(p); return p
 fin('pectoral', lambda p: flat('fin', [(0, 0), (0.22, -0.05), (0.18, -0.15)], 'secondary_membrane', p, axis='xz'))
+
+# ================================================================ MORE CHOICES (builder)
+# extra ears, horns, tails, wings, legs
+ears('floppy', 'playful,forest', 'dog', lambda p, s: chain('ear', [(s * 0.07, 0.0, 0, (0.045, 0.015)), (s * 0.12, -0.04, -0.01, (0.05, 0.014)), (s * 0.13, -0.14, 0.0, (0.04, 0.012))], 'primary', p, levels=1))
+ears('bat', 'night', 'bat', lambda p, s: (chain('ear', [(s * 0.06, 0.0, 0, (0.06, 0.015)), (s * 0.13, 0.16, -0.02, (0.06, 0.012)), (s * 0.16, 0.3, -0.03, 0.008)], 'primary', p, levels=1),
+                                            chain('inner', [(s * 0.065, 0.02, 0.012, (0.04, 0.008)), (s * 0.13, 0.17, -0.005, (0.035, 0.008))], 'secondary', p, levels=1)))
+horns('bull', 'strong', 'bear', lambda p: [chain('horn', [(s * 0.07, 0, 0, 0.035), (s * 0.18, 0.02, 0.02, 0.028), (s * 0.26, 0.1, 0.06, 0.018), (s * 0.27, 0.18, 0.1, 0.005)], 'horn', p, levels=1) for s in (-1, 1)])
+horns('devil', 'fire,shadow', 'dragon', lambda p: [chain('horn', [(s * 0.06, 0, 0, 0.025), (s * 0.09, 0.08, -0.02, 0.016), (s * 0.08, 0.14, 0.02, 0.004)], 'horn', p, levels=1) for s in (-1, 1)])
+horns('nubs', 'prey', 'deer', lambda p: [prim('nub', 'cone', (s * 0.06, 0.03, 0), (0.025, 0.035, 0.025), 'horn', p, seg=8) for s in (-1, 1)])
+horns('thorns', 'poison,magic', 'lizard', lambda p: [prim('thorn', 'cone', (math.sin(a) * 0.07, 0.04 + 0.02 * math.cos(a * 3), -0.02 - i * 0.03), (0.012, 0.05, 0.012), 'horn', p, rot=(-0.5, 0, -math.sin(a) * 0.6), seg=6)
+                                                       for i, a in enumerate([-1.2, -0.7, -0.25, 0.25, 0.7, 1.2])])
+horns('unihorn', 'magic', 'unicorn', lambda p: prim('horn', 'cone', (0, 0.12, 0.08), (0.03, 0.16, 0.03), 'horn_ivory', p, rot=(0.6, 0, 0), seg=10))
+tail('club', 'strong,tough', 'turtle,lizard', 'quadruped', lambda p: (chain('tail', [(0, 0, 0, 0.1), (0, -0.04, -0.4, 0.06), (0, -0.06, -0.78, 0.04)], 'primary', p),
+                                                                        prim('club', 'sphere', (0, -0.06, -0.86), (0.12, 0.08, 0.12), 'horn', p)))
+tail('scorpion', 'poison,predator', 'spider,beetle', 'quadruped,insect', lambda p: (chain('tail', [(0, 0, 0, 0.06), (0, 0.15, -0.2, 0.05), (0, 0.4, -0.25, 0.04), (0, 0.55, -0.1, 0.03), (0, 0.55, 0.05, 0.02)], 'primary', p),
+                                                                                       prim('sting', 'cone', (0, 0.5, 0.1), (0.018, 0.06, 0.018), 'dark', p, rot=(2.4, 0, 0), seg=6)))
+tail('feather', 'sky,magic', 'phoenix,bird', 'quadruped,bird', lambda p: [flat('plume', [(0, 0), (math.sin(a) * 0.03 - 0.02, -0.02), (math.sin(a) * 0.3, -0.9 + abs(a) * 0.4), (math.sin(a) * 0.03 + 0.02, -0.02)], 'secondary', p, axis='xz', y=0.01 * i) for i, a in enumerate([-0.25, 0, 0.25])])
+tail('double', 'magic,playful', 'fox', 'quadruped', lambda p: [chain('tail', [(0, 0, 0, 0.045), (s * 0.1, 0.06, -0.3, 0.06), (s * 0.18, 0.08, -0.6, 0.05), (s * 0.2, 0.06, -0.8, 0.015)], 'primary', p) for s in (-1, 1)])
+wings('angel', 'sky,magic', 'bird,unicorn', lambda p: feathered(p, 1.35))
+wings('tattered', 'shadow,night', 'bat,dragon', lambda p: membrane(p, 1.05, 5))
+wings('dragonfly', 'sky,water', 'beetle', lambda p: [flat('wing', [(0.03, 0.0 + dz), (0.3, 0.06 + dz), (0.75, 0.02 + dz), (0.78, -0.04 + dz), (0.3, -0.07 + dz)], 'secondary_membrane', p, axis='xz', y=0.01 * i) for i, dz in enumerate([0.06, -0.08])])
+wings('butterfly', 'magic,sky', 'butterfly', lambda p: (flat('fore', [(0.03, 0.03), (0.35, 0.3), (0.62, 0.28), (0.6, 0.05), (0.32, -0.1)], 'secondary_membrane', p, axis='xz'),
+                                                           flat('hind', [(0.03, -0.03), (0.32, -0.1), (0.46, -0.3), (0.3, -0.45), (0.1, -0.32)], 'secondary_membrane', p, axis='xz')))
+leg('webbed', 'water', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.07), (0, -0.45, 0.05, 0.045), (0, -0.92, 0.02, 0.035)], 'primary', p),
+                                                  flat('web', [(0.0, 0.0), (-0.08, 0.14), (0.0, 0.18), (0.08, 0.14)], 'secondary_membrane', p, axis='xz', y=-0.99)))
+leg('talon', 'predator,sky', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.085), (0, -0.35, -0.06, 0.055), (0, -0.7, 0.06, 0.035), (0, -0.96, 0.0, 0.03)], 'primary', p),
+                                                        [chain('talon', [(dx, -0.97, 0.02, 0.014), (dx * 1.6, -0.99, 0.12, 0.01), (dx * 1.8, -1.02, 0.17, 0.003)], 'horn', p, levels=1) for dx in (-0.035, 0, 0.035)]))
+leg('shaggy', 'strong,forest', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.09), (0, -0.45, 0.03, 0.065), (0, -0.92, 0.0, 0.05)], 'primary', p),
+                                                          chain('fur', [(0, -0.6, 0.0, 0.09), (0, -0.88, 0.0, 0.11), (0, -0.98, 0.02, 0.07)], 'secondary', p),
+                                                          prim('hoof', 'cyl', (0, -0.98, 0.02), (0.055, 0.025, 0.06), 'dark', p, seg=10)))
+leg('spiked', 'tough,predator', 'quadruped', lambda p: (chain('leg', [(0, 0.05, 0, 0.08), (0, -0.42, 0.06, 0.05), (0, -0.88, 0.0, 0.04)], 'primary', p),
+                                                           [prim('spike', 'cone', (0, y, -0.06), (0.012, 0.05, 0.012), 'horn', p, rot=(-1.9, 0, 0), seg=6) for y in (-0.2, -0.45, -0.7)],
+                                                           prim('paw', 'sphere', (0, -0.96, 0.05), (0.05, 0.03, 0.07), 'dark', p)))
+leg('stilt', 'sky,water', 'bird', lambda p: (chain('leg', [(0, 0.05, 0, 0.035), (0, -0.5, -0.04, 0.015), (0, -0.98, 0.0, 0.012)], 'horn', p, levels=1),
+                                                [chain('toe', [(0, -0.98, 0.0, 0.01), (math.sin(a) * 0.14, -1.0, math.cos(a) * 0.14, 0.005)], 'horn', p, levels=1) for a in (-0.5, 0, 0.5, math.pi)]))
+leg('clawfoot', 'strong,predator', 'biped', lambda p: (chain('leg', [(0, 0.03, 0, 0.09), (0, -0.45, 0.06, 0.06), (0, -0.85, -0.04, 0.045), (0, -0.96, 0.03, 0.04)], 'primary', p),
+                                                          [prim('claw', 'cone', (dx, -0.99, 0.13), (0.014, 0.04, 0.014), 'horn', p, rot=(math.pi / 2, 0, 0), seg=6) for dx in (-0.04, 0, 0.04)]))
+
+# manes at the neck socket (ring around the neck)
+def mane(pid, tags, build):
+    p = part('mane', pid, tags, ''); build(p); return p
+mane('lion', 'strong,predator', lambda p: [prim('tuft', 'cone', (math.cos(a) * 0.13, 0.04 + math.sin(a) * 0.13, 0.02 - 0.03 * (i % 2)), (0.05, 0.14, 0.05), 'secondary', p, rot=(0, 0, a - math.pi / 2), seg=7)
+                                           for i, a in enumerate([j / 16 * math.pi * 2 for j in range(16)]) if math.sin(a) > -0.6])
+mane('crest', 'fire,predator', lambda p: [prim('spine', 'cone', (0, 0.12 + 0.02 * math.sin(i), 0.12 - i * 0.07), (0.018, 0.09 - i * 0.008, 0.035), 'secondary_membrane', p, rot=(-0.4, 0, 0), seg=6) for i in range(7)])
+mane('shaggy', 'forest,strong', lambda p: [chain('lock', [(math.cos(a) * 0.12, 0.08 + math.sin(a) * 0.1, 0.0, 0.04), (math.cos(a) * 0.16, -0.08 + math.sin(a) * 0.06, 0.03, 0.03), (math.cos(a) * 0.15, -0.2, 0.05, 0.012)], 'secondary', p, levels=1)
+                                            for a in [j / 9 * math.pi for j in range(10)]])
+mane('ruff', 'sky,magic', lambda p: [flat('feather', [(0, 0), (math.cos(a) * 0.08 - 0.03, math.sin(a) * 0.08), (math.cos(a) * 0.22, math.sin(a) * 0.22), (math.cos(a) * 0.08 + 0.03, math.sin(a) * 0.08)], 'secondary', p, axis='xy', z=0.02 - 0.004 * j)
+                                       for j, a in enumerate([k / 14 * math.pi * 2 for k in range(14)]) if math.sin(a) > -0.7])
+
+# teeth at the mouth socket
+def fangs(pid, tags, build):
+    p = part('fangs', pid, tags, ''); build(p); return p
+fangs('sabre', 'predator,strong', lambda p: [prim('fang', 'cone', (s * 0.03, -0.06, 0.0), (0.012, 0.07, 0.012), 'horn_ivory', p, rot=(math.pi + 0.15, 0, 0), seg=8) for s in (-1, 1)])
+fangs('small', 'predator', lambda p: [prim('fang', 'cone', (s * dx, -0.02, dz), (0.007, 0.025, 0.007), 'horn_ivory', p, rot=(math.pi, 0, 0), seg=6) for s in (-1, 1) for dx, dz in ((0.025, 0.0), (0.035, -0.04))])
+fangs('tusks', 'strong,tough', lambda p: [chain('tusk', [(s * 0.05, -0.02, -0.02, 0.016), (s * 0.08, 0.01, 0.06, 0.013), (s * 0.08, 0.08, 0.1, 0.004)], 'horn_ivory', p, levels=1) for s in (-1, 1)])
+fangs('mandibles', 'poison,tough', lambda p: [chain('mand', [(s * 0.03, 0, 0, 0.014), (s * 0.08, -0.01, 0.06, 0.01), (s * 0.03, -0.01, 0.11, 0.003)], 'dark', p, levels=1) for s in (-1, 1)])
+
+# back decorations at the back socket (z spans the body: +0.35 front .. -0.45 back)
+def back(pid, tags, build):
+    p = part('back', pid, tags, ''); build(p); return p
+back('spikes', 'fire,predator,tough', lambda p: [prim('spike', 'cone', (0, 0.04, 0.35 - i * 0.1), (0.02, 0.07 + 0.03 * math.sin(i / 8 * math.pi), 0.03), 'horn', p, rot=(-0.35, 0, 0), seg=6) for i in range(9)])
+back('sail', 'fire,water', lambda p: flat('sail', [(0.0, 0.3), (0.22, 0.15), (0.26, -0.1), (0.14, -0.38), (0.0, -0.42)], 'secondary_membrane', p, axis='yz', z=0))
+back('plates', 'tough,strong', lambda p: [flat('plate', [(0.0, z0 + 0.05), (0.12 + 0.04 * math.sin(i), z0), (0.0, z0 - 0.07)], 'horn', p, axis='yz', z=(0.02 if i % 2 else -0.02), thick=0.02)
+                                          for i, z0 in enumerate([0.3, 0.18, 0.06, -0.06, -0.18, -0.3])])
+back('quills', 'tough,prey', lambda p: [prim('quill', 'cone', (math.sin(a) * 0.1, math.cos(a) * 0.06, 0.3 - i * 0.07), (0.008, 0.12, 0.008), 'dark', p, rot=(-0.8, 0, -math.sin(a) * 0.8), seg=5)
+                                        for i in range(10) for a in (-0.9, -0.3, 0.3, 0.9)])
 
 # ================================================================ SKIN TEXTURES (tinted in game)
 N = 256

@@ -482,8 +482,7 @@ for k in range(14):
     a = k / 14 * math.pi * 2
     skin_tree('twig', 'twig', p, [((math.cos(a) * 1.1, 0.25, math.sin(a) * 1.1), 0.12), ((math.cos(a + 0.9) * 1.2, 0.45, math.sin(a + 0.9) * 1.2), 0.09)], [(0, 1)])
 blob('bed', 'twig', p, (0, 0.15, 0), 1.0, sub=2, amp=0.2, scale=(1, 0.25, 1), flat_bottom=True)
-for k in range(3):
-    blob('egg', 'snow', p, (math.cos(k * 2.1) * 0.35, 0.4, math.sin(k * 2.1) * 0.35), 0.22, sub=2, amp=0.03, scale=(1, 1.3, 1))
+# eggs are spawned by the game (they can be taken and eaten)
 
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_apply=True, export_yup=True)
 props = [o.name for o in bpy.data.objects if o.name.startswith('prop__')]

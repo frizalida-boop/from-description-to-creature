@@ -34,10 +34,16 @@ G.dietFromText = function (text) {
 G.canEat = (c, kind) => { const d = G.DIETS[c.p.diet || 'omnivore']; return d.eats.indexOf(kind) >= 0; };
 
 // ---------- Узоры и случайная внешность ----------
-G.PATTERNS = { none: 'без узора', stripes: 'полоски', spots: 'пятна', patches: 'пятна-заплатки', gradient: 'светлое брюшко' };
+G.PATTERNS = { none: 'без узора', stripes: 'полоски', spots: 'пятна', patches: 'пятна-заплатки', gradient: 'светлое брюшко', rosettes: 'розетки (как у леопарда)', zebra: 'зебра', speckles: 'крапинки', saddle: 'тёмная спина', marble: 'мраморные разводы', bands: 'кольца', socks: 'тёмные лапы и морда' };
 G.PATTERN_WORDS = [
-  { type: 'stripes', words: ['полос', 'тигров', 'зебр', 'stripe', 'striped'] },
-  { type: 'spots', words: ['пятнист', 'пятныш', 'крапин', 'леопард', 'горош', 'spot', 'dotted'] },
+  { type: 'rosettes', words: ['розетк', 'леопард', 'ягуар', 'rosette'] },
+  { type: 'zebra', words: ['зебр', 'zebra'] },
+  { type: 'speckles', words: ['крапин', 'веснушк', 'speckle'] },
+  { type: 'saddle', words: ['тёмная спина', 'темная спина', 'чепрак', 'saddle'] },
+  { type: 'marble', words: ['мрамор', 'развод', 'marble'] },
+  { type: 'bands', words: ['кольц', 'полосатый хвост', 'band'] },
+  { type: 'stripes', words: ['полос', 'тигров', 'stripe', 'striped'] },
+  { type: 'spots', words: ['пятнист', 'пятныш', 'горош', 'spot', 'dotted'] },
   { type: 'patches', words: ['пятна', 'пятн', 'пегий', 'пегая', 'коров', 'далмат', 'patch', 'piebald', 'calico'] },
   { type: 'gradient', words: ['брюшк', 'животик', 'переход', 'градиент', 'belly', 'gradient'] },
 ];
@@ -58,7 +64,7 @@ G.randomLook = function (p, r, wildness) {
     const c = new THREE.Color(p.colors.primary), o = {}; c.getHSL(o);
     p.colors.primary = hsl(o.h + (r() - 0.5) * 0.08, o.s * (0.8 + r() * 0.4), o.l * (0.8 + r() * 0.45));
   }
-  const types = ['stripes', 'spots', 'patches', 'gradient', 'none'];
+  const types = ['stripes', 'spots', 'patches', 'gradient', 'none', 'rosettes', 'zebra', 'speckles', 'saddle', 'marble', 'bands', 'socks'];
   const type = r.pick(types);
   const dark = new THREE.Color(p.colors.primary).multiplyScalar(0.35).getHex();
   p.pattern = { type, color: type === 'gradient' ? p.colors.secondary : r() < 0.5 ? dark : p.colors.secondary, scale: 0.8 + r() * 0.8 };
@@ -74,7 +80,7 @@ G.randomLook = function (p, r, wildness) {
 G.applyPattern = function (m, p) {
   const P = p.pattern;
   if (!P || !P.type || P.type === 'none') return;
-  const T = { stripes: 1, spots: 2, patches: 3, gradient: 4 }[P.type] || 0;
+  const T = { stripes: 1, spots: 2, patches: 3, gradient: 4, rosettes: 5, zebra: 6, speckles: 7, saddle: 8, marble: 9, bands: 10, socks: 11 }[P.type] || 0;
   if (!T) return;
   const u = { uPatType: { value: T }, uPatCol: { value: new THREE.Color(P.color).convertSRGBToLinear() }, uPatScale: { value: 1 }, uPatH: { value: 1 }, uPatMin: { value: 0 }, k: P.scale || 1 };
   m.userData.patternU = u;
@@ -97,6 +103,13 @@ float pCell(vec3 x) { vec3 i = floor(x); vec3 f = fract(x); float d = 1.0;
   else if (uPatType == 2) { float d = pCell(q * 1.4); k = 1.0 - smoothstep(0.22, 0.32, d); }
   else if (uPatType == 3) { float n = pNoise(q * 0.55) * 0.7 + pNoise(q * 1.6) * 0.3; k = smoothstep(0.55, 0.62, n); }
   else if (uPatType == 4) { k = 1.0 - smoothstep(0.2, 0.6, (vPatPos.y - uPatMin) / max(0.01, uPatH)); k *= 0.85; }
+  else if (uPatType == 5) { float d = pCell(q * 1.2); k = smoothstep(0.16, 0.22, d) * (1.0 - smoothstep(0.3, 0.36, d)); }
+  else if (uPatType == 6) { float s = sin(q.z * 7.0 + sin(q.y * 3.0) * 1.6 + pNoise(q * 2.0) * 2.0); k = smoothstep(0.0, 0.25, s); }
+  else if (uPatType == 7) { float d = pCell(q * 4.0); k = 1.0 - smoothstep(0.12, 0.18, d); }
+  else if (uPatType == 8) { float h = (vPatPos.y - uPatMin) / max(0.01, uPatH); k = smoothstep(0.55, 0.75, h + (pNoise(q) - 0.5) * 0.15); }
+  else if (uPatType == 9) { float n = pNoise(q * 0.9) + pNoise(q * 2.3) * 0.4; k = 1.0 - smoothstep(0.02, 0.09, abs(n - 0.7)); }
+  else if (uPatType == 10) { k = smoothstep(0.4, 0.6, sin(q.z * 4.5)); }
+  else if (uPatType == 11) { float h = (vPatPos.y - uPatMin) / max(0.01, uPatH); k = 1.0 - smoothstep(0.18, 0.3, h + (pNoise(q * 2.0) - 0.5) * 0.08); }
   diffuseColor.rgb = mix(diffuseColor.rgb, uPatCol * (uPatType == 4 ? 1.0 : 0.9), k); }`);
   };
   m.customProgramCacheKey = () => 'pattern' + T;
@@ -273,6 +286,7 @@ G.Survival = {
 
   // Что можно съесть рядом — для подсказки в HUD.
   promptFor(pl) {
+    const eg = G.Life.eggPrompt(pl); if (eg) return eg;
     const reach = 2.6 + pl.rig.radius;
     const f = this.foods(pl, reach + 1.2)[0];
     const NAMES = { meat: 'съесть тушу', fishmeat: 'съесть рыбу', rotten: 'съесть тушу (тухлая!)', berry: 'съесть ягоды', fruit: 'съесть фрукт', insects: 'поесть насекомых', nectar: 'пить нектар', fish: 'поймать рыбу' };

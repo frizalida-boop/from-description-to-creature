@@ -5,14 +5,17 @@ G.GROW_TIME = 600;          // секунд от детёныша до 100%
 G.HATCH_TIME = 180;         // яйцо вылупляется через 3 минуты
 G.MAX_EGGS = 3;
 G.STAGES = [
-  { at: 0, name: 'детёныш' },
-  { at: 0.25, name: 'подросток' },
-  { at: 0.75, name: 'взрослый' },
+  { at: 0, name: 'детёныш', scale: 0.35 },
+  { at: 0.25, name: 'подросток', scale: 0.55 },
+  { at: 0.5, name: 'молодой', scale: 0.78 },
+  { at: 0.75, name: 'взрослый', scale: 1 },
 ];
-G.stageOf = (g) => g >= 0.75 ? 2 : g >= 0.25 ? 1 : 0;
-G.growScale = (g) => 0.4 + 0.6 * Math.min(1, g / 0.75);
-G.growPower = (g) => 0.55 + 0.45 * Math.min(1, g / 0.75);
-
+G.stageOf = (g) => g >= 0.75 ? 3 : g >= 0.5 ? 2 : g >= 0.25 ? 1 : 0;
+// размер растёт ступенями: на 25%, 50% и 75%
+G.growScale = (g) => G.STAGES[G.stageOf(g)].scale;
+G.growPower = (g) => 0.5 + 0.5 * G.growScale(g);
+// с какого роста появляются части тела
+G.FEATURE_AT = { horns: 0.5, fangs: 0.5, mane: 0.75, back: 0.75 };
 // Из чего вьёт гнездо: птицы и крылатые — прутья и ветки, мелкие и холоднокровные — мох, крупные — ветки с мхом.
 G.nestStyle = function (p) {
   const sp = p.species, b = p.body;
@@ -30,16 +33,29 @@ G.Life = {
     else { const r = Math.random(); c.growth = r < 0.1 ? Math.random() * 0.25 : r < 0.3 ? 0.25 + Math.random() * 0.5 : 0.75 + Math.random() * 0.25; }
     c.layCd = 0;
     c.rig.h0 = c.rig.height; c.rig.r0 = c.rig.radius;
-    this.applyScale(c);
+    this.applyScale(c, true);
   },
-  applyScale(c) {
+  applyScale(c, instant) {
     const s = G.growScale(c.growth);
     c.gScale = s;
+    if (instant || c.gShown == null) c.gShown = s;
     c.rig.height = c.rig.h0 * s; c.rig.radius = c.rig.r0 * s;
-    if (!c.dead && c.removeT == null) c.rig.group.scale.setScalar(s);
+    if (!c.dead && c.removeT == null) c.rig.group.scale.setScalar(c.gShown);
+    this.showFeatures(c);
+  },
+  // Рога, клыки, грива и шипы прорастают с возрастом.
+  showFeatures(c) {
+    for (const f of c.rig.growFeatures || []) {
+      const on = c.growth >= f.at;
+      if (on && !f.obj.visible && c.gShown != null && c.game && c.game.fx && c.isPlayer && c._featReady) c.game.ui.toast('У тебя появились ' + f.name + '!', 'good', 3);
+      f.obj.visible = on;
+    }
+    c._featReady = true;
   },
   // Каждый кадр из updateCommon.
   tick(c, dt) {
+    // плавный переход к новому размеру
+    if (c.gShown != null && Math.abs(c.gShown - c.gScale) > 0.002) { c.gShown = G.damp(c.gShown, c.gScale, 1.5, dt); if (c.removeT == null) c.rig.group.scale.setScalar(c.gShown); }
     if (c.growth >= 1) return;
     const fed = c.hunger > 25 && c.thirst > 15;
     if (!fed) { if (c.isPlayer && !c._growWarn) { c._growWarn = true; c.game.ui.toast('Ты голоден и не растёшь. Поешь!', 'warn', 3); } return; }
@@ -58,10 +74,11 @@ G.Life = {
     if (c.isPlayer) {
       G.Audio.play('discover');
       if (st === 1) game.ui.toast('Ты подрос — теперь ты подросток!' + (c.abilities.indexOf('flight') >= 0 ? ' Теперь можно летать.' : ''), 'good', 5);
-      if (st === 2) game.ui.toast('Ты взрослый!' + (c.sex === 'f' ? ' Построй гнездо (' + G.keyName(G.Input.bindings.nest) + ') и откладывай яйца (' + G.keyName(G.Input.bindings.interact) + ' у гнезда).' : ''), 'good', 6);
+      if (st === 2) game.ui.toast('Ты ещё подрос — теперь ты молодой и сильнее!', 'good', 4);
+      if (st === 3) game.ui.toast('Ты взрослый!' + (c.sex === 'f' ? ' Построй гнездо (' + G.keyName(G.Input.bindings.nest) + ') и откладывай яйца (' + G.keyName(G.Input.bindings.interact) + ' у гнезда).' : ''), 'good', 6);
     } else if (c.wild.isBaby) {
       if (st === 1) game.ui.toast(c.p.name + ' подрос и теперь ходит за тобой.', 'good', 3);
-      if (st === 2) { c.wild.isBaby = false; game.ui.toast(c.p.name + ' вырос и вступил в твою стаю!', 'good', 4); game.fx.hearts(c); }
+      if (st === 3) { c.wild.isBaby = false; game.ui.toast(c.p.name + ' вырос и вступил в твою стаю!', 'good', 4); game.fx.hearts(c); }
     }
   },
   canFly(c) { return c.growth >= 0.25; },
@@ -110,7 +127,7 @@ G.Life = {
     const W = game.world;
     const ledge = (G.LEDGES || []).some(L => Math.hypot(L.x - x, L.z - z) < L.r) || (G.PILLARS || []).some(P => Math.hypot(P[0] - x, P[1] - z) < P[2]);
     const cave = W.caves.some(c => Math.hypot(c.x - x, c.z - z) < c.r + 1);
-    const busy = [game.nest, game.den].some(o => o && Math.hypot(o.x - x, o.z - z) < o.mesh.userData.R + rad + 0.5);
+    const busy = [game.nest, game.den].some(o => o && o.mesh && Math.hypot(o.x - x, o.z - z) < o.mesh.userData.R + rad + 0.5);
     if (busy) return { ok: false, why: 'тут уже есть гнездо или логово' };
     return { ok: true, safe: ledge || cave, where: ledge ? 'уступ высоко в горах' : cave ? 'пещера' : null };
   },
@@ -120,8 +137,10 @@ G.Life = {
     const pl = game.player, L = this;
     if (pl.heldBy || pl.buff.fly > 0) { game.ui.toast('Сначала встань на землю', 'warn', 1.5); return; }
     if (kind === 'den') {
-      if (pl.sex === 'f') { game.ui.toast('Самки не строят логово — его строят самцы. Ты можешь вить гнездо и откладывать яйца.', 'warn', 4); return; }
-      if (pl.growth < 0.5) { game.ui.toast('Логово можно строить с 50% роста (сейчас ' + Math.floor(pl.growth * 100) + '%)', 'warn', 3); return; }
+      const cave = this.caveNear(game, pl);
+      if (cave) { this.claimCave(game, cave); return; }
+      if (pl.sex === 'f') { game.ui.toast('Самки не строят логово — но любую пещеру можно занять как логово: подойди к ней и нажми ' + G.keyName(G.Input.bindings.den) + '.', 'warn', 4); return; }
+      if (pl.growth < 0.5) { game.ui.toast('Логово можно строить с 50% роста (сейчас ' + Math.floor(pl.growth * 100) + '%). А пещеру можно занять в любом возрасте.', 'warn', 3); return; }
     }
     if (game.placing && game.placing.kind === kind) { this.confirmPlace(game); return; }
     this.cancelPlace(game);
@@ -274,7 +293,7 @@ G.Life = {
     return g;
   },
   placeDen(game, x, z, announce) {
-    if (game.den) { game.scene.remove(game.den.mesh); }
+    if (game.den && game.den.mesh) { game.scene.remove(game.den.mesh); }
     const mesh = this.makeDenMesh(game.player.p.size);
     mesh.position.set(x, G.heightAt(x, z), z);
     mesh.rotation.y = game.player.yaw + Math.PI;
@@ -284,12 +303,108 @@ G.Life = {
     if (announce) game.ui.toast('Логово готово! Это дом стаи: здесь ты возрождаешься, стая отдыхает ночью, а раны заживают быстрее.', 'good', 6);
   },
 
+  // ---------- Чужие гнёзда: яйца можно взять и съесть ----------
+  eatsEggs(c) { return G.canEat(c, 'meat') || G.canEat(c, 'fish') || G.canEat(c, 'insects'); },
+  spawnWildEggs(game) {
+    game.wildEggs = [];
+    for (const n of game.world.nests) {
+      if (!n.egg) continue;
+      n.eggT = 120 + Math.random() * 240;
+      const k = Math.random() < 0.65 ? 1 + Math.floor(Math.random() * 3) : 0;
+      for (let i = 0; i < k; i++) this.addWildEgg(game, n);
+    }
+  },
+  addWildEgg(game, n) {
+    const have = game.wildEggs.filter(e => e.nest === n).length;
+    if (have >= 3) return;
+    const cols = [0xd8c9a8, 0x9fb7c9, 0xb9c98f, 0xe0b0a0, 0x8a7a6a];
+    const m = this.makeEggMesh(cols[Math.floor(Math.random() * cols.length)]);
+    const s = n.egg.s || 1, a = have * 2.1 + 0.5;
+    m.scale.multiplyScalar(s * 1.3);
+    m.position.set(n.egg.x + Math.cos(a) * 0.35 * s, n.egg.y + 0.42 * s, n.egg.z + Math.sin(a) * 0.35 * s);
+    game.scene.add(m);
+    game.wildEggs.push({ mesh: m, nest: n });
+  },
+  nearestWildEgg(game, c, reach) {
+    let best = null, bd = reach;
+    for (const e of game.wildEggs || []) { const d = e.mesh.position.distanceTo(c.pos); if (d < bd) { bd = d; best = e; } }
+    return best;
+  },
+  eggPrompt(pl) {
+    const game = pl.game;
+    if (pl.carryEgg) return game.nest && Math.hypot(game.nest.x - pl.pos.x, game.nest.z - pl.pos.z) < 2.6 + pl.rig.radius && game.nest.eggs.length < G.MAX_EGGS ? 'положить яйцо в своё гнездо' : this.eatsEggs(pl) ? 'съесть яйцо' : 'бросить яйцо';
+    return this.nearestWildEgg(game, pl, 2.4 + pl.rig.radius) ? 'взять яйцо из чужого гнезда' : null;
+  },
+  // F: взять яйцо, съесть его или положить в своё гнездо. true — действие выполнено.
+  eggAction(game) {
+    const pl = game.player;
+    if (pl.carryEgg) {
+      const e = pl.carryEgg; pl.carryEgg = null;
+      e.mesh.parent && e.mesh.parent.remove(e.mesh);
+      const n = game.nest;
+      if (n && Math.hypot(n.x - pl.pos.x, n.z - pl.pos.z) < 2.6 + pl.rig.radius && n.eggs.length < G.MAX_EGGS) {
+        // чужое яйцо в своём гнезде: вылупится детёныш вида того, кто живёт в том гнезде (или похожий на тебя)
+        const owner = game.wilds.find(w => w.wild.home && e.nest && Math.hypot(w.wild.home.x - e.nest.x, w.wild.home.z - e.nest.z) < 2);
+        this.addEgg(game, e.col || 0xd8c9a8, 0, this.childPassport(owner ? owner.p : pl.p, null));
+        game.ui.toast('Ты подложил чужое яйцо в своё гнездо — из него вылупится приёмыш', 'good', 3);
+        return true;
+      }
+      if (this.eatsEggs(pl)) {
+        pl.hunger = Math.min(100, pl.hunger + 22); pl.thirst = Math.min(100, pl.thirst + 6);
+        G.Audio.play('eat'); game.fx.burst(pl.pos.clone().add(new THREE.Vector3(0, pl.rig.height * 0.6, 0)), 0xfff2c0, 10, 2);
+        game.ui.toast('Ты съел яйцо 🥚 (+22 сытости)', 'good', 2);
+      } else {
+        game.ui.toast('Ты не ешь яйца — оно разбилось', 'warn', 2);
+      }
+      return true;
+    }
+    const e = this.nearestWildEgg(game, pl, 2.4 + pl.rig.radius);
+    if (!e) return false;
+    game.wildEggs.splice(game.wildEggs.indexOf(e), 1);
+    e.col = e.mesh.material.color.getHex();
+    pl.carryEgg = e;
+    // яйцо в зубах
+    const holder = pl.rig.headG || pl.rig.bodyG;
+    holder.add(e.mesh); e.mesh.position.set(0, -0.05, 0.25); e.mesh.scale.setScalar(0.9 / Math.max(0.3, pl.rig.group.scale.x));
+    G.Audio.play('pickup');
+    game.ui.toast('Ты взял яйцо. ' + G.keyName(G.Input.bindings.interact) + ' — ' + (this.eatsEggs(pl) ? 'съесть' : 'бросить') + ', или отнеси в своё гнездо.', 'info', 3);
+    // хозяева гнезда злятся
+    for (const w of game.wilds) {
+      if (w.dead || w.wild.isFriend || !w.wild.home || Math.hypot(w.wild.home.x - e.nest.x, w.wild.home.z - e.nest.z) > 3) continue;
+      if (w.pos.distanceTo(pl.pos) > 40) continue;
+      w.wild.hostile = true; w.wild.state = 'attack'; w.wild.target = pl; w.wild.lostT = 0;
+      game.ui.toastNear(w, w.p.name + ' защищает своё гнездо!', 'bad');
+    }
+    return true;
+  },
+  updateWildEggs(game, dt) {
+    for (const n of game.world.nests) {
+      if (!n.egg) continue;
+      n.eggT -= dt;
+      if (n.eggT <= 0) { n.eggT = 240 + Math.random() * 120; this.addWildEgg(game, n); }
+    }
+  },
+
+  // ---------- Пещеры: любой может занять пещеру как логово ----------
+  caveNear(game, c) { return game.world.caves.find(k => Math.hypot(k.x - c.pos.x, k.z - c.pos.z) < k.r + 2.5); },
+  claimCave(game, k) {
+    if (game.den && game.den.mesh) game.scene.remove(game.den.mesh);
+    game.den = { x: k.x, z: k.z, mesh: null, cave: true };
+    for (const w of game.wilds) {
+      if (w.wild.isFriend) w.wild.home = { x: k.x, z: k.z };
+      else if (w.wild.home && Math.hypot(w.wild.home.x - k.x, w.wild.home.z - k.z) < 4) { w.wild.home = { x: w.pos.x + 30, z: w.pos.z + 30 }; if (w.wild.state !== 'attack') w.wild.state = 'wander'; }
+    }
+    G.Audio.play('discover');
+    game.ui.toast('Пещера теперь твоё логово! Здесь ты возрождаешься, а стая отдыхает и лечится.', 'good', 5);
+  },
+
   // ---------- Каждый кадр игры ----------
   update(game, dt) {
     const pl = game.player; if (!pl) return;
     if (pl.layCd > 0) pl.layCd -= dt;
     this.updatePlace(game);
     this.updateBuild(game, dt);
+    this.updateWildEggs(game, dt);
     const n = game.nest;
     if (n) {
       for (let i = n.eggs.length - 1; i >= 0; i--) {
@@ -345,17 +460,18 @@ G.Life = {
     const n = game.nest, d = game.den;
     return {
       nest: n ? { x: n.x, z: n.z, style: n.style, size: n.size, safe: n.safe, eggs: n.eggs.map(e => ({ col: e.col, t: e.t, passport: e.passport })) } : null,
-      den: d ? { x: d.x, z: d.z } : null,
+      den: d ? { x: d.x, z: d.z, cave: !!d.cave } : null,
     };
   },
   load(game, s) {
     if (!s) return;
     if (s.nest) this.placeNest(game, s.nest.x, s.nest.z, s.nest.style, s.nest.size, s.nest.eggs, false, s.nest.safe);
-    if (s.den) this.placeDen(game, s.den.x, s.den.z, false);
+    if (s.den) { if (s.den.cave) game.den = { x: s.den.x, z: s.den.z, mesh: null, cave: true }; else this.placeDen(game, s.den.x, s.den.z, false); }
   },
   clear(game) {
     this.cancelPlace(game);
     if (game.nest) this.removeNest(game);
-    if (game.den) { game.scene.remove(game.den.mesh); game.den = null; }
+    if (game.den) { if (game.den.mesh) game.scene.remove(game.den.mesh); game.den = null; }
+    (game.wildEggs || []).forEach(e => game.scene.remove(e.mesh)); game.wildEggs = [];
   },
 };

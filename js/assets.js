@@ -226,6 +226,8 @@ G.buildModelFromParts = function (p) {
     if (ears && hs.ears) { const piv = at(h, hs.ears); piv.add(cloneOf(ears)); piv.userData.side = 1; piv.userData.type = p.parts.ears; rig.ears.push(piv); }
     const horns = get('horns', sel.horns);
     if (horns && hs.horns) { const hj = at(h, hs.horns); hj.add(cloneOf(horns)); rig.hornJ = [hj]; }
+    const fangs = get('fangs', sel.fangs);
+    if (fangs && hs.mouth) { const fj = at(h, hs.mouth); fj.add(cloneOf(fangs)); rig.fangJ = [fj]; }
   }
   // ноги, руки, плавники
   const leg = get('leg', sel.leg), arm = get('arm', sel.arm), fin = get('fin', sel.fin);
@@ -239,13 +241,20 @@ G.buildModelFromParts = function (p) {
   });
   ['arm_0', 'arm_1'].forEach((k, i) => { if (arm && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(arm)); if (i) piv.scale.x = -1; rig.arms.push({ pivot: piv, phase: i ? 0 : Math.PI, side: i ? 1 : -1 }); } });
   ['fin_0', 'fin_1'].forEach((k, i) => { if (fin && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(fin)); if (i) piv.scale.x = -1; piv.userData.side = i ? 1 : -1; rig.fins.push(piv); } });
+  const mane = get('mane', sel.mane);
+  if (mane && bs.neck) { const mj = at(body, bs.neck); mj.add(cloneOf(mane)); rig.maneJ = [mj]; }
+  const backP = get('back', sel.back);
+  if (backP && bs.back) { const bj = at(body, bs.back); bj.add(cloneOf(backP)); rig.backJ = [bj]; }
+  // эти части прорастают с возрастом
+  rig.growFeatures = [].concat((rig.hornJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.horns, name: 'рога' })), (rig.fangJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.fangs, name: 'клыки' })),
+    (rig.maneJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.mane, name: 'грива' })), (rig.backJ || []).map(o => ({ obj: o, at: G.FEATURE_AT.back, name: 'шипы на спине' })));
   const tail = get('tail', sel.tail);
   if (tail && bs.tail) { const piv = at(body, bs.tail); piv.add(cloneOf(tail)); rig.tails.push(piv); }
   const wings = get('wings', sel.wings);
   if (wings && bs.wings) {
     [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; rig.wings.push(piv); });
   }
-  if (G.applyCustomPlace) G.applyCustomPlace(p, rig, { tails: rig.tails, wings: rig.wings, horns: rig.hornJ || [], ears: rig.ears, legs: rig.legs.map(l => l.pivot) });
+  if (G.applyCustomPlace) G.applyCustomPlace(p, rig, { tails: rig.tails, wings: rig.wings, horns: rig.hornJ || [], ears: rig.ears, legs: rig.legs.map(l => l.pivot), mane: rig.maneJ || [], back: rig.backJ || [], fangs: rig.fangJ || [] });
   body.traverse(o => { if (/^seg__\d+__u\d+$/.test(o.name)) rig.segments.push(o); });
   rig.segments.sort((a, b) => +a.name.split('__')[1] - +b.name.split('__')[1]);
 
@@ -306,7 +315,7 @@ G.buildNpcModel = function (p) {
   // крепление деталей (рога, крылья) в осях модели
   const mount = (sock) => { const h = new THREE.Group(); sock.add(h); sock.getWorldQuaternion(wq); h.quaternion.copy(wq).invert(); const ws = new THREE.Vector3(); sock.getWorldScale(ws); h.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z); return h; };
   const partClone = (slot, id) => { const P = id && A.parts[slot + '.' + id]; if (!P) return null; const c = P.obj.clone(true); c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.scale.set(1, 1, 1); c.traverse(o => { if (o.isMesh) { o.material = T.tint(o.material); o.castShadow = true; } }); return c; };
-  if (p.parts.horns && p.parts.horns !== 'none' && socks.horns && sel.horns) { const h = partClone('horns', sel.horns); if (h) { const m = mount(socks.horns); h.scale.setScalar(bones.head.scale.x); m.add(h); } }
+  if (p.parts.horns && p.parts.horns !== 'none' && socks.horns && sel.horns) { const h = partClone('horns', sel.horns); if (h) { const m = mount(socks.horns); h.scale.setScalar(bones.head.scale.x); m.add(h); rig.growFeatures = [{ obj: m, at: G.FEATURE_AT.horns, name: 'рога' }]; } }
   const ownWings = !!bones.wing_l_0 || src.id === 'butterfly';
   if (p.parts.wings && !ownWings && socks.wings && sel.wings) {
     // размах крыльев ≈ 2.2 длины тела (как у летающих животных)

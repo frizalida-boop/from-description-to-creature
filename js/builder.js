@@ -17,7 +17,10 @@ G.PART_NAMES = {
   // хвосты
   fan: 'веер', fishtail: 'рыбий', plume: 'пушистый', puff: 'помпон', reptile: 'ящериный', spade: 'с пикой', stub: 'короткий', whip: 'хлыст',
   // крылья
-  feathered: 'перьевые', gossamer: 'прозрачные', leather: 'кожистые',
+  feathered: 'перьевые', gossamer: 'прозрачные', leather: 'кожистые', angel: 'большие перьевые', tattered: 'рваные', dragonfly: 'стрекозиные', butterfly: 'бабочкины',
+  floppy: 'висячие', bat: 'огромные', bull: 'бычьи', devil: 'короткие загнутые', nubs: 'рожки', thorns: 'шипы-корона', unihorn: 'один рог',
+  club: 'булава', scorpion: 'жало', feather: 'перья', double: 'два хвоста', webbed: 'с перепонками', talon: 'с когтями хищника', shaggy: 'лохматые', spiked: 'с шипами', stilt: 'длинные тонкие', clawfoot: 'когтистые лапы',
+  lion: 'львиная', crest: 'гребень', ruff: 'воротник из перьев', sabre: 'саблезубые', tusks: 'бивни', mandibles: 'жвалы', spikes: 'шипы', sail: 'парус', plates: 'пластины', quills: 'иглы',
   // ноги, руки
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
 };
@@ -26,11 +29,11 @@ G.SKIN_NAMES = { fur: 'мех', feathers: 'перья', scales: 'чешуя', sh
 
 G.Builder = {
   SLOTS: [
-    ['head', 'Голова'], ['leg', 'Ноги'], ['arm', 'Руки'], ['fin', 'Плавники'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'],
+    ['head', 'Голова'], ['leg', 'Ноги'], ['arm', 'Руки'], ['fin', 'Плавники'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['mane', 'Грива'], ['fangs', 'Клыки'], ['back', 'На спине'],
   ],
   // место (вперёд/назад, вверх/вниз) и размер для частей
-  PLACE: [['head', 'Голова'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['legs', 'Ноги']],
-  OPTIONAL: { tail: 1, wings: 1, horns: 1, ears: 1, arm: 1, fin: 1 },
+  PLACE: [['head', 'Голова'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['mane', 'Грива'], ['fangs', 'Клыки'], ['back', 'На спине'], ['legs', 'Ноги']],
+  OPTIONAL: { tail: 1, wings: 1, horns: 1, ears: 1, arm: 1, fin: 1, mane: 1, fangs: 1, back: 1 },
 
   init(ui) {
     if (this.ready) return true;
@@ -92,6 +95,7 @@ G.Builder = {
     const hex = (c) => parseInt(c.slice(1), 16);
     p.body = s.body;
     p.parts3d = s.parts;
+    if (s.parts.horns && p.parts.horns === 'none') p.parts.horns = 'two';
     p.parts = Object.assign({}, p.parts, {
       wings: !!s.parts.wings, batWings: s.parts.wings === 'leather' || s.parts.wings === 'drake',
       tail: s.parts.tail ? (s.parts.tail === 'stub' ? 'stub' : s.parts.tail === 'plume' ? 'bushy' : 'long') : 'none',
@@ -127,6 +131,7 @@ G.applyCustomPlace = function (p, rig, parts) {
   parts.wings.forEach(w => mv(w, C.wings));
   parts.horns.forEach(h => mv(h, C.horns));
   parts.ears.forEach(e => mv(e, C.ears));
+  (parts.mane || []).forEach(o => mv(o, C.mane)); (parts.back || []).forEach(o => mv(o, C.back)); (parts.fangs || []).forEach(o => mv(o, C.fangs));
   const L = C.legs;
   if (L && L.s && L.s !== 1 && parts.legs.length) {
     // длинные ноги поднимают тело, короткие опускают

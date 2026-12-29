@@ -117,6 +117,7 @@ GP.startNew = async function (passport) {
   this.player.points = 0;
   this.camYaw = Math.PI;
   await this.spawnInitialWilds(null);
+  G.Life.spawnWildEggs(this);
   this.enterPlay();
   this.ui.toast('Добро пожаловать в Тёмный лес! Вокруг пять земель: лес, озеро, горы, грибная долина и руины. С дикими существами можно подраться, подружиться или убежать.', 'good', 6);
   this.ui.toast('Собирай ягоды с кустов, чтобы угощать (F).', 'info', 6);
@@ -237,6 +238,7 @@ GP.loadGame = async function () {
   this.player.hp = this.player.maxHp();
   this.camYaw = d.yaw || 0;
   await this.spawnInitialWilds(d.wilds);
+  G.Life.spawnWildEggs(this);
   G.Life.load(this, d.life);
   this.enterPlay();
   this.ui.toast('Игра загружена. С возвращением, ' + d.passport.name + '!', 'good', 3);
@@ -335,6 +337,7 @@ GP.becomeFriend = function (w) {
 GP.interact = function () {
   const pl = this.player;
   if (pl.heldBy) return;
+  if (G.Life.eggAction(this)) return;
   if (G.Life.tryLay(this)) return;
   const w = this.nearestWild(pl.pos, 3.8, (x) => !(x.wild.state === 'attack' && x.wild.target === pl));
   if (w && w.wild.isBaby && w.growth < 0.75) { G.Life.feedBaby(this, w); return; }
