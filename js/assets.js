@@ -66,7 +66,7 @@ G.Assets = {
     const [sn, sr, sa, mn, mr, hn] = await Promise.all([get('scales_normal.jpg', false, 3), get('scales_rough.jpg', false, 3), get('scales_ao.jpg', true, 3), get('membrane_normal.jpg', false, 2), get('membrane_rough.jpg', false, 2), get('horn_normal.jpg', false, 2)]);
     const sc = this.skins.scales;
     if (sc && sn) { sc.normalMap = sn; sc.normalScale = new THREE.Vector2(1.2, 1.2); if (sr) { sc.roughnessMap = sr; sc.roughness = 0.9; } if (sa) sc.map = sa; sc.needsUpdate = true; }
-    this.surf = { membraneN: mn, membraneR: mr, hornN: hn };
+    this.surf = { membraneN: mn, membraneR: mr, hornN: hn, feather: G.featherCard() };
   },
 
   indexParts(root) {
@@ -217,6 +217,45 @@ G.snapToSurface = function (g, root, meshes, inset) {
   if (n.dot(bn) <= 0) return; // разъём уже внутри тела
   g.position.copy(bp).addScaledVector(bn, -inset);
 };
+// Карточка пера, нарисованная в коде: стержень, бородки под углом, рваный край (прозрачность) и карта рельефа.
+// UV пера: v от основания (0) к кончику (1), u поперёк (0.5 — стержень).
+G.featherCard = function () {
+  const W = 128, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), hgt = new Float32Array(W * H);
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rag = []; for (let i = 0; i < 160; i++) rag.push(rnd());             // неровность края по бородкам
+  const splits = []; for (let i = 0; i < 6; i++) splits.push([rnd() * 0.75 + 0.15, rnd() < 0.5 ? -1 : 1, 0.012 + rnd() * 0.02]);
+  for (let y = 0; y < H; y++) {
+    const v = 1 - y / H;                                                      // строка 0 картинки — кончик пера
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) / W, a = u - 0.5, side = a < 0 ? -1 : 1, s = Math.abs(a) * 2;
+      const barbPos = v - s * 0.22;                                           // бородки идут от стержня к кончику
+      const bi = Math.floor(barbPos * 150), bf = barbPos * 150 - bi;
+      const groove = 0.5 + 0.5 * Math.cos(bf * Math.PI * 2);
+      const shaft = Math.max(0, 1 - Math.abs(a) * W / (2.2 - 1.6 * v));
+      let alpha = 1;
+      const edge = 0.9 + 0.1 * rag[(bi + (side > 0 ? 80 : 0)) & 159] - (v > 0.9 ? (v - 0.9) * 2.5 : 0);
+      if (s > edge) alpha = 0;
+      for (const [sv, ss, sw] of splits) if (ss === side && s > 0.35 && Math.abs(barbPos - sv) < sw * s) alpha = 0; // разошедшиеся бородки
+      if (v < 0.08) alpha *= s < 0.5 + v * 6 ? 1 : 0;                          // пух у основания уже
+      const tone = 0.78 + 0.16 * groove + 0.08 * (rag[bi & 159] - 0.5) - 0.12 * s * s + 0.25 * shaft - (v < 0.12 ? 0.1 : 0);
+      const c = Math.max(0, Math.min(255, tone * 255)), i4 = (y * W + x) * 4;
+      img.data[i4] = img.data[i4 + 1] = img.data[i4 + 2] = c; img.data[i4 + 3] = alpha * 255;
+      hgt[y * W + x] = groove * 0.6 + shaft * 1.4;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const nc = document.createElement('canvas'); nc.width = W; nc.height = H; const nctx = nc.getContext('2d'), nimg = nctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const hx = hgt[y * W + Math.min(W - 1, x + 1)] - hgt[y * W + Math.max(0, x - 1)], hy = hgt[Math.min(H - 1, y + 1) * W + x] - hgt[Math.max(0, y - 1) * W + x];
+    const nx = -hx * 1.5, ny = hy * 1.5, l = Math.hypot(nx, ny, 1), i4 = (y * W + x) * 4;
+    nimg.data[i4] = (nx / l * 0.5 + 0.5) * 255; nimg.data[i4 + 1] = (ny / l * 0.5 + 0.5) * 255; nimg.data[i4 + 2] = (1 / l * 0.5 + 0.5) * 255; nimg.data[i4 + 3] = 255;
+  }
+  nctx.putImageData(nimg, 0, 0);
+  const map = new THREE.CanvasTexture(cv), normal = new THREE.CanvasTexture(nc);
+  map.encoding = THREE.sRGBEncoding; map.flipY = false; normal.flipY = false; map.anisotropy = normal.anisotropy = 4;
+  return { map, normal };
+};
 G.makeTinter = function (p) {
   const A = G.Assets;
   const mats = [];
@@ -231,6 +270,11 @@ G.makeTinter = function (p) {
     if ((role === 'primary' || (role === 'secondary' && n.indexOf('membrane') < 0)) && sk) {
       m.map = sk.map; m.normalMap = sk.normalMap; if (sk.normalScale) m.normalScale = sk.normalScale.clone(); if (sk.roughnessMap) m.roughnessMap = sk.roughnessMap;
       if (role === 'primary') { m.roughness = sk.roughness; m.metalness = sk.metalness; }
+    }
+    if (n.indexOf('__feather') >= 0 && A.surf && A.surf.feather) {
+      // перо: своя карточка с бородками и рваным краем вместо общей текстуры кожи
+      m.map = A.surf.feather.map; m.normalMap = A.surf.feather.normal; m.normalScale = new THREE.Vector2(0.7, 0.7); m.roughnessMap = null;
+      m.alphaTest = 0.5; m.transparent = false; m.roughness = 0.65; m.metalness = 0;
     }
     if (role === 'primary' && m.color) { m.side = THREE.FrontSide; m.color.multiply(new THREE.Color(p.colors.primary).convertSRGBToLinear()); G.applyPattern(m, p); }
     if (role === 'secondary' && m.color) {
@@ -562,14 +606,17 @@ G.updateArmFlank = function (w) {
     let mat = null; w.traverse(o => { if (o.isMesh && !mat && (w.userData.arm === 'membrane' ? /membrane/.test(o.name) : /remex/.test(o.name))) mat = o.material; });
     if (!mat) w.traverse(o => { if (o.isMesh && !mat) mat = o.material; });
     mat = mat.clone(); mat.side = THREE.DoubleSide;
+    const smat = mat.clone(); smat.map = null; smat.normalMap = null; smat.roughnessMap = null; smat.alphaTest = 0; // у полосы кожи нет UV
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(K * R * 3), 3));
     const idx = []; for (let r = 0; r < R - 1; r++) for (let k = 0; k < K - 1; k++) { const a = r * K + k, b = a + 1, c = a + K, d = c + 1; idx.push(a, c, b, b, c, d); }
-    geo.setIndex(idx); m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.castShadow = true; m.name = 'arm_flank';
+    geo.setIndex(idx); m = new THREE.Mesh(geo, smat); m.frustumCulled = false; m.castShadow = true; m.name = 'arm_flank';
     root.add(m); w.userData.flank = m;
     if (bird) { // третьестепенные маховые перья закрывают край складки
       const fg = new THREE.BufferGeometry(), pr = [[0, 0.3], [0.3, 1], [0.75, 0.85], [1, 0]], vs = [];
       for (let i = 0; i < pr.length - 1; i++) { const [a, wa] = pr[i], [b, wb] = pr[i + 1]; vs.push(-wa / 2, 0, a, wa / 2, 0, a, wb / 2, 0, b, -wa / 2, 0, a, wb / 2, 0, b, -wb / 2, 0, b); }
-      fg.setAttribute('position', new THREE.Float32BufferAttribute(vs, 3)); fg.computeVertexNormals();
+      fg.setAttribute('position', new THREE.Float32BufferAttribute(vs, 3));
+      const uvs = []; for (let i = 0; i < vs.length; i += 3) { const z = vs[i + 2], hw = (pr.find(q => q[0] >= z - 1e-6) || [1, 0.3])[1] / 2 || 0.15; uvs.push(0.5 + 0.5 * vs[i] / Math.max(0.05, hw), 1 - z); }
+      fg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); fg.computeVertexNormals();
       w.userData.tert = []; for (let j = 0; j < 7; j++) { const fm = new THREE.Mesh(fg, mat); fm.matrixAutoUpdate = false; fm.frustumCulled = false; fm.castShadow = true; root.add(fm); w.userData.tert.push(fm); }
     }
     const S = limb.parent.position, L = w.userData.flankLen || 0.6;

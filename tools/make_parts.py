@@ -419,6 +419,26 @@ def panel(name, pts, mat, parent, thick=0.01, side=False):
     box_uv(me); me.shade_smooth()
     return finish(ob, mat, parent)
 
+def featmat(mat):
+    # a copy of a material only for feathers, so the game can give them a feather card texture (name ends with __feather)
+    k = mat + '__feather'
+    if k not in M:
+        M[k] = M[mat].copy(); M[k].name = k
+    return k
+
+def feather_uv(ob, base3, dir3, nrm3, L, w, prof, outer=0.6):
+    # per-feather UVs: v runs base->tip (0..1), u across the vane (0 inner edge, 0.5 shaft, 1 outer edge)
+    me = ob.data; uvl = me.uv_layers.active
+    def width(t):
+        t = min(1.0, max(0.0, t))
+        for (t0, s0), (t1, s1) in zip(prof, prof[1:]):
+            if t <= t1: return max(0.08, s0 + (s1 - s0) * (t - t0) / max(1e-6, t1 - t0))
+        return prof[-1][1]
+    for lp in me.loops:
+        d = me.vertices[lp.vertex_index].co - base3
+        v = d.dot(dir3) / L; a = d.dot(nrm3); s = width(v) * w * (outer if a > 0 else 1.0)
+        uvl.data[lp.index].uv = (0.5 + 0.5 * max(-1.0, min(1.0, a / s)), v)
+
 def feather(name, base, ang, L, w, mat, p, y, emarg=0.0):
     """One feather: ang 0 points backward (-z), positive swings outward (+x). Outer vane narrower, rounded tip."""
     dx, dz = math.sin(ang), -math.cos(ang)
@@ -427,7 +447,8 @@ def feather(name, base, ang, L, w, mat, p, y, emarg=0.0):
     prof = [(0.0, 0.35), (0.25, 1.0), (0.65, 1.0 - emarg), (0.85, 0.85 - emarg), (0.95, 0.55 - emarg * 0.5), (1.0, 0.15)]
     outer = [(bx + dx * L * t + nx * w * s * 0.6, bz + dz * L * t + nz * w * s * 0.6) for t, s in prof]
     inner = [(bx + dx * L * t - nx * w * s, bz + dz * L * t - nz * w * s) for t, s in reversed(prof[:-1])]
-    flat(name, outer + inner, mat, p, thick=0.007, axis='xz', y=y)
+    ob = flat(name, outer + inner, featmat(mat), p, thick=0.007, axis='xz', y=y)
+    feather_uv(ob, G(bx, y, bz), G(dx, 0, dz), G(nx, 0, nz), L, w, prof)
 
 def feathered(p, span=0.9, sec=9, prim_n=8, plen=1.0, pwid=1.0, fan=0.15, emarg_from=4, emarg=0.25, slen=1.0, pmat='secondary'):
     """Bird wing: arched arm, secondaries along the forearm, fanned primaries at the hand, two rows of coverts and an alula."""
@@ -641,7 +662,8 @@ def vfeather(name, by, phi, L, w, mat, p, x=0.0):
     prof = [(0.0, 0.35), (0.25, 1.0), (0.7, 0.95), (0.9, 0.7), (1.0, 0.15)]
     side_a = [(by + dy * L * t + ny * w * s * 0.6, dz * L * t + nz * w * s * 0.6) for t, s in prof]
     side_b = [(by + dy * L * t - ny * w * s, dz * L * t - nz * w * s) for t, s in reversed(prof[:-1])]
-    flat(name, side_a + side_b, mat, p, thick=0.007, axis='yz', z=x)
+    ob = flat(name, side_a + side_b, featmat(mat), p, thick=0.007, axis='yz', z=x)
+    feather_uv(ob, G(x, by, 0), G(0, dy, dz), G(0, ny, nz), L, w, prof)
 def armfeather(p):
     for i in range(11):                      # flight feathers: short and backward at the shoulder, long and downward at the hand
         u = i / 10
