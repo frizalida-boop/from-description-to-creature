@@ -791,11 +791,11 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     // взмах: вниз — крыло прямое, кромка опущена; вверх — локоть и кисть сгибаются, перья/пальцы тянутся следом
     const takeoff = !!s.takeoff, climb = takeoff || (s.vy || 0) > 1;
     const hov = !!s.hover, flare = (s.landing || 0) > 0.5;
-    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? (bird ? 1.05 : 0.8) : 1);
+    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? (bird ? 0.9 : 0.7) : 1);
     const prev = st.fp || 0;
     st.fp = (prev + dt * fq) % 1;
     if (st.fp < prev) st.beats = (st.beats || 0) + 1;
-    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : flare ? 1.35 : hov ? (bird ? 1.3 : 1.4) : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
+    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : flare ? 1.35 : hov ? 0.8 : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
     const d = u < down ? u / down : 0, up = u >= down ? (u - down) / (1 - down) : 0;
     const ease = (k) => k * k * (3 - 2 * k);
     const ang = u < down ? 1 - 2 * ease(d) : -1 + 2 * ease(up);             // 1 вверху, −1 внизу
@@ -804,7 +804,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     const hurt = s.wingHurt ? 0.6 : 1;
     // зависание: крыло гребёт вперёд-назад «восьмёркой»; посадка: тормозит, загребая вперёд
     const fig = hov ? ang * (flare ? 0.38 : bird ? 0.3 : 0.16) : 0;
-    set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend + fig, (ang * amp + 0.1) * hurt);
+    set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend + fig, (ang * amp + (hov && !flare ? 0.6 : 0.1)) * hurt);   // зависание: крылья подняты высоко над спиной
     set('E', 0, -(bird ? 0.75 : 0.55) * bend, -0.1 * bend);
     set('W', 0, (bird ? 0.95 : 0.6) * bend, -lagA * (bird ? 0.3 : 0.18));
     // маховые раскрываются «пальцами» на взмахе вниз и сходятся на подъёме

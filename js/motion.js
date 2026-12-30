@@ -36,7 +36,8 @@ G.Motion = {
         // быстрый полёт: лапы прижаты назад вдоль тела; зависание: свисают и покачиваются; посадка: тянутся вперёд
         const tuck = front ? 1.15 : 1.35;
         // зависание: передние подобраны к груди, задние под брюхом, чуть вздрагивают от взмаха
-        const dangle = (heavy ? (front ? 0.75 : 0.3) : (front ? 0.5 : -0.12)) + beat * 0.04;
+        // тело почти вертикально: передние прижаты к груди, задние свисают вниз
+        const dangle = (front ? 1.25 : 0.95) + beat * 0.05 + Math.sin(t * 1.3 + L.phase) * 0.04;
         const reach = front ? -0.8 : -0.4;
         let tg = tuck * (1 - hov) + dangle * hov;
         tg = tg * (1 - lnd) + reach * lnd;
@@ -48,7 +49,7 @@ G.Motion = {
     } else if (st.legS) rig.legs.forEach((L, i) => { L.pivot.scale.y = st.legS[i]; });
     // ---------- тело: при зависании и посадке почти вертикально, покачивается в такт взмахам
     const g = rig.scaleG;
-    g.rotation.x += ((heavy ? -0.3 : -0.4) * hov * (1 - lnd) - 0.55 * lnd) * A + beat * (heavy ? 0.03 : 0.015) * hov * A;
+    g.rotation.x += (-0.95 * hov * (1 - lnd) - 0.55 * lnd) * A + beat * 0.03 * hov * A;
     g.position.y += beat * (heavy ? 0.08 : 0.03) * (rig.height || 1) * hov * A;
     // ---------- хвост
     if (rig.body !== 'fish') this.tail(rig, s, dt, st);
@@ -65,9 +66,9 @@ G.Motion = {
       let yaw = -turn * (fly ? 0.32 : 0.22);
       let pitch = 0;
       let wave = fly ? 0.07 : 0.06 + mv * 0.14 + play * 0.08 + (s.happy ? 0.1 : 0);
-      const wf = fly ? (s.hover && st.heavy ? 1.2 : 2.2) : 1.6 + mv * 5 + play * 3;
-      if (fly) pitch += (s.hover ? (st.heavy ? 0.2 : 0.1) : -0.05) + G.clamp(-(s.vy || 0) * 0.02, -0.15, 0.15);
-      if (fly && s.hover && st.heavy) wave = 0.1;
+      const wf = fly ? (s.hover ? 1.1 : 2.2) : 1.6 + mv * 5 + play * 3;
+      if (fly) pitch += (s.hover ? -0.9 : -0.05) + G.clamp(-(s.vy || 0) * 0.02, -0.15, 0.15);
+      if (fly && s.hover) wave = 0.12;   // хвост свисает и медленно закручивается
       else pitch += G.clamp((s.vy || 0) * -0.01, -0.2, 0.2);
       // пружина: хвост догоняет цель с запаздыванием и лёгким перехлёстом
       const kk = 38, cc = 7.5;
