@@ -69,7 +69,11 @@ G.Motion = {
       const wf = fly ? (s.hover ? 1.1 : 2.2) : 1.6 + mv * 5 + play * 3;
       if (fly) pitch += (s.hover ? -0.9 : -0.05) + G.clamp(-(s.vy || 0) * 0.02, -0.15, 0.15);
       if (fly && s.hover) wave = 0.12;   // хвост свисает и медленно закручивается
-      else pitch += G.clamp((s.vy || 0) * -0.01, -0.2, 0.2);
+      else {
+        // на земле хвост свисает вниз дугой, как у кошки или собаки; в радости и на бегу приподнимается
+        const up = Math.min(0.5, (s.happy ? 0.35 : 0) + play * 0.15 + mv * 0.25);
+        pitch += -0.6 + up + G.clamp((s.vy || 0) * -0.01, -0.2, 0.2);
+      }
       // пружина: хвост догоняет цель с запаздыванием и лёгким перехлёстом
       const kk = 38, cc = 7.5;
       T.vy += (kk * (yaw - T.y) - cc * T.vy) * dt; T.y += T.vy * dt;
@@ -82,7 +86,7 @@ G.Motion = {
       if (T.sx == null) T.sx = tg.scale.x;
       T.fan = (T.fan || 0) + ((fly && s.hover && !st.heavy ? 1 : 0) - (T.fan || 0)) * Math.min(1, dt * 5);
       tg.scale.x = T.sx * (1 + 0.3 * T.fan);
-      if (T.ok && this.near(rig)) this.bend(T, T.y * 0.9, T.p * 0.6, wave, T.ph);
+      if (T.ok && this.near(rig)) this.bend(T, T.y * 0.9, T.p * (fly ? 0.6 : 0.9), wave, T.ph);
     });
   },
   near(rig) {
