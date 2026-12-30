@@ -1,0 +1,115 @@
+// Лес великанов: огромные деревья с ветвями-площадками и полками-трутовиками.
+// На площадки можно сесть с полёта (L), забраться по стволу когтями-крючьями, там живут летуны и древолазы.
+'use strict';
+
+G.Canopy = {
+  trees: [],   // { x, z, y, r, h }
+  perches: [], // { x, z, y, r, tree }
+
+  place(W, put, free, r) {
+    this.trees = []; this.perches = [];
+    const Z = G.ZONES.canopy; if (!Z) return;
+    const names = ['giant_tree_0', 'giant_tree_1'].filter(n => W.lib.has(n));
+    if (!names.length) return;
+    const want = 9;
+    for (let i = 0, t = 0; i < want && t < 900; t++) {
+      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 46;
+      const x = Z.x + Math.cos(a) * d, z = Z.z + Math.sin(a) * d;
+      if (G.zoneAt(x, z) !== 'canopy' || G.heightAt(x, z) < G.WATER_Y + 1.2) continue;
+      if (this.trees.some(T => Math.hypot(T.x - x, T.z - z) < 24) || !free(x, z, 8)) continue;
+      if ((G.RIVER || []).some(p => Math.hypot(p[0] - x, p[1] - z) < 14)) continue;
+      const name = names[i % names.length], s = 0.85 + r() * 0.3, rot = r() * Math.PI * 2;
+      const P = W.lib.get(name), y = G.heightAt(x, z);
+      put(name, x, z, s, { rot });
+      const T = { x, z, y, r: (P.trunk ? P.trunk[0] : 3.4) * s, h: (P.trunk ? P.trunk[1] : 44) * s, name };
+      this.trees.push(T);
+      const c = Math.cos(rot), sn = Math.sin(rot);
+      for (const q of P.perches || []) {
+        // поворот как у Euler(0, rot, 0): x' = x·cos + z·sin, z' = −x·sin + z·cos
+        const px = q[0] * c + q[2] * sn, pz = -q[0] * sn + q[2] * c;
+        this.perches.push({ x: x + px * s, z: z + pz * s, y: y + q[1] * s, r: q[3] * s, tree: T, h: q[1] * s });
+      }
+      i++;
+    }
+    if (this.trees.length) {
+      const big = this.trees.reduce((a, b) => (b.h > a.h ? b : a));
+      W.landmarks.push({ name: 'Дерево-великан', zone: 'canopy', x: big.x, z: big.z, r: 12 });
+    }
+    // часть площадок занята гнёздами — там селятся летуны
+    this.perches.filter(p => p.h > 12).forEach((p, k) => {
+      if (k % 9 === 4) { put('nest', p.x, p.z, Math.min(1, p.r * 0.6), { y: p.y - 0.05, noCollide: true }); W.nests.push({ x: p.x, z: p.z, y: p.y, egg: null, tree: true }); }
+    });
+  },
+
+  // земля с учётом площадок: стоишь на ветке, если ты не ниже её верха
+  groundAt(x, z, y) {
+    let g = G.heightAt(x, z);
+    if (y == null || !this.perches.length) return g;
+    for (const p of this.perches) {
+      if (p.y <= g || y < p.y - 0.75) continue;
+      const dx = x - p.x, dz = z - p.z;
+      if (dx * dx + dz * dz < p.r * p.r) g = p.y;
+    }
+    return g;
+  },
+  perchAt(x, z, y) {
+    for (const p of this.perches) if (Math.abs(y - p.y) < 0.3 && Math.hypot(x - p.x, z - p.z) < p.r) return p;
+    return null;
+  },
+
+  // стволы мешают на любой высоте (обычные препятствия выше 6 м летуну не мешают)
+  collide(c) {
+    if (!this.trees.length) return null;
+    const pos = c.pos, rad = c.rig.radius * 0.8;
+    let hit = null;
+    for (const T of this.trees) {
+      if (pos.y > T.y + T.h) continue;
+      const tr = T.r * Math.max(0.35, 1 - (pos.y - T.y) / (T.h * 1.25)) + 0.1;
+      const dx = pos.x - T.x, dz = pos.z - T.z, d = Math.hypot(dx, dz), min = tr + rad;
+      if (d < min && d > 1e-4) { pos.x = T.x + dx / d * min; pos.z = T.z + dz / d * min; hit = { T, nx: dx / d, nz: dz / d, d }; }
+    }
+    return hit;
+  },
+
+  // лазание по стволу: с когтями-крючьями, упираясь в ствол, ползёшь вверх; без движения — держишься
+  climb(c, wantDir, dt) {
+    c.treeClimb = false;
+    if (!this.trees.length || c.buff.fly > 0) return;
+    if (!c.isPlayer && !(c.wild && c.wild.perch && c.pos.y < c.wild.perch.y + 0.2)) return;
+    const pos = c.pos, rad = c.rig.radius * 0.8;
+    for (const T of this.trees) {
+      if (pos.y > T.y + T.h * 0.9 || pos.y < T.y - 1) continue;
+      const tr = T.r * Math.max(0.35, 1 - (pos.y - T.y) / (T.h * 1.25)) + 0.1;
+      const dx = pos.x - T.x, dz = pos.z - T.z, d = Math.hypot(dx, dz);
+      if (d > tr + rad + 0.35) continue;
+      const into = -(wantDir.x * dx + wantDir.z * dz) / (d || 1);
+      const onBranch = pos.y > this.groundAt(pos.x, pos.z, pos.y) + 0.3;
+      if (!G.canClimb(c)) {
+        if (into > 0.5 && c.isPlayer && (c.game.treeHintT || 0) < c.game.time) { c.game.treeHintT = c.game.time + 25; c.game.ui.toast('По стволу великана можно забраться с когтями-крючьями (Ступни в конструкторе) или долететь до ветвей', 'info', 3.5); }
+        return;
+      }
+      if (into > 0.4 || (onBranch && into > -0.2)) {
+        c.treeClimb = true;
+        c.vel.y = into > 0.4 ? 3.2 : 0;
+        c.vel.x *= 0.3; c.vel.z *= 0.3;
+        c.yaw = Math.atan2(-dx, -dz);
+        if (c.isPlayer && !c.game.treeClimbHint) { c.game.treeClimbHint = true; c.game.ui.toast('Ты карабкаешься по стволу. Отпусти — повиснешь, Пробел — спрыгнуть', 'info', 3); }
+        return;
+      }
+    }
+  },
+
+  // ближайшая площадка впереди-внизу для приземления
+  landingSpot(c, R) {
+    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
+    let best = null, bs = -1e9;
+    for (const p of this.perches) {
+      const dx = p.x - c.pos.x, dz = p.z - c.pos.z, d = Math.hypot(dx, dz), dy = c.pos.y - p.y;
+      if (d > R || dy < -2.5 || dy > 16) continue;
+      const ahead = (dx * fx + dz * fz) / (d || 1);
+      const s = ahead * 6 - d - Math.abs(dy) * 0.4 + p.r * 2;
+      if (s > bs) { bs = s; best = { x: p.x, z: p.z, y: p.y, perch: p }; }
+    }
+    return best;
+  },
+};

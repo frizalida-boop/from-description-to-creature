@@ -1,0 +1,171 @@
+// Живые движения модели игрока (сборной из частей): в полёте лапы поджаты, при зависании — машет на месте,
+// перед посадкой вытягивает лапы вперёд, хвост гнётся волной и отстаёт на поворотах.
+// NPC со скелетом это не трогает.
+'use strict';
+
+G.Motion = {
+  BUCKETS: 24,
+  _q: new THREE.Quaternion(), _q2: new THREE.Quaternion(), _m: new THREE.Matrix4(), _v: new THREE.Vector3(),
+
+  post(rig, s, dt) {
+    if (rig.skinned || rig.drawn || !rig.bodyG) return;
+    const st = rig.mo || (rig.mo = { air: 0, lnd: 0, hov: 0, legS: null, tails: null });
+    const fly = !!s.fly, hover = fly && !!s.hover, landing = fly ? (s.landing || 0) : 0;
+    const k = (to, v, r) => v + (to - v) * (1 - Math.exp(-r * dt));
+    st.air = k(fly ? 1 : 0, st.air, fly ? 7 : 9);
+    st.hov = k(hover ? 1 : 0, st.hov, 4);
+    st.lnd = k(landing > 0.2 ? 1 : 0, st.lnd, 5);
+    const t = s.time || 0, A = st.air, hov = st.hov, lnd = st.lnd;
+    // ---------- лапы
+    if (!st.legS) {
+      st.legS = rig.legs.map(L => L.pivot.scale.y);
+      const zs = rig.legs.map(L => L.pivot.parent.position.z);
+      st.zMid = zs.length ? (Math.max(...zs) + Math.min(...zs)) / 2 : 0;
+      st.wingLimb = new Set(rig.wings.map(w => w.parent));
+    }
+    if (A > 0.002) {
+      rig.legs.forEach((L, i) => {
+        if (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) return;
+        const front = L.pivot.parent.position.z > st.zMid && rig.body !== 'biped';
+        // быстрый полёт: лапы прижаты назад вдоль тела; зависание: свисают и покачиваются; посадка: тянутся вперёд
+        const tuck = front ? 1.15 : 1.35;
+        const dangle = (front ? 0.3 : 0.18) + Math.sin(t * 2.2 + L.phase) * 0.07;
+        const reach = front ? -0.8 : -0.4;
+        let tg = tuck * (1 - hov) + dangle * hov;
+        tg = tg * (1 - lnd) + reach * lnd;
+        L.pivot.rotation.x = L.pivot.rotation.x * (1 - A) + tg * A;
+        const sq = 1 - 0.2 * A * (1 - hov) * (1 - lnd);
+        L.pivot.scale.y = st.legS[i] * sq;
+      });
+      for (const a of rig.arms) if (!st.wingLimb.has(a.pivot)) a.pivot.rotation.x = a.pivot.rotation.x * (1 - A) + (0.9 * (1 - lnd) - 0.5 * lnd) * A;
+    } else if (st.legS) rig.legs.forEach((L, i) => { L.pivot.scale.y = st.legS[i]; });
+    // ---------- тело: при зависании и посадке почти вертикально, покачивается в такт взмахам
+    const ws = G.wingState(rig);
+    const beat = ws && ws.fp != null ? Math.cos(ws.fp * Math.PI * 2) : Math.sin(t * 6);
+    const g = rig.scaleG;
+    g.rotation.x += (-0.42 * hov - 0.55 * lnd) * A;
+    g.position.y += beat * 0.045 * (rig.height || 1) * hov * A;
+    // ---------- хвост
+    if (rig.body !== 'fish') this.tail(rig, s, dt, st);
+  },
+
+  tail(rig, s, dt, st) {
+    if (!rig.tails.length) return;
+    if (!st.tails) st.tails = rig.tails.map(tg => this.prepTail(rig, tg));
+    const t = s.time || 0, mv = s.move || 0, fly = !!s.fly, turn = G.clamp(s.turn || 0, -3, 3);
+    const a = s.axes || {}, play = Math.max(0, a.playfulness || 0);
+    rig.tails.forEach((tg, i) => {
+      const T = st.tails[i];
+      // целевой изгиб: отстаёт при повороте (наружу), в шаге ходит в такт, в полёте — руль и плавная волна
+      let yaw = -turn * (fly ? 0.32 : 0.22);
+      let pitch = 0;
+      let wave = fly ? 0.07 : 0.06 + mv * 0.14 + play * 0.08 + (s.happy ? 0.1 : 0);
+      const wf = fly ? 2.2 : 1.6 + mv * 5 + play * 3;
+      if (fly) pitch += (s.hover ? 0.35 : -0.05) + G.clamp(-(s.vy || 0) * 0.02, -0.15, 0.15);
+      else pitch += G.clamp((s.vy || 0) * -0.01, -0.2, 0.2);
+      // пружина: хвост догоняет цель с запаздыванием и лёгким перехлёстом
+      const kk = 38, cc = 7.5;
+      T.vy += (kk * (yaw - T.y) - cc * T.vy) * dt; T.y += T.vy * dt;
+      T.vp += (kk * (pitch - T.p) - cc * T.vp) * dt; T.p += T.vp * dt;
+      T.ph += dt * wf;
+      // основание поворачивает шарнир (поверх стиля виляния), остальное — изгиб по длине
+      tg.rotation.y = tg.rotation.y * (fly ? 0.25 : 0.55) + T.y * 0.4;
+      tg.rotation.x += T.p * 0.5;
+      if (T.ok && this.near(rig)) this.bend(T, T.y * 0.9, T.p * 0.6, wave, T.ph);
+    });
+  },
+  near(rig) {
+    const cam = G.game && G.game.camera; if (!cam) return true;
+    rig.group.getWorldPosition(this._v);
+    return this._v.distanceToSquared(cam.position) < 45 * 45;
+  },
+
+  prepTail(rig, tg) {
+    const T = { y: 0, vy: 0, p: 0, vp: 0, ph: Math.random() * 6, ok: false, meshes: [] };
+    rig.group.updateMatrixWorld(true);
+    const Pinv = new THREE.Matrix4().copy(tg.matrixWorld).invert();
+    const meshes = [];
+    tg.traverse(o => { if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !o.userData.coat && o.geometry && o.geometry.attributes.position) meshes.push(o); });
+    if (!meshes.length) return T;
+    // ось хвоста — от шарнира к дальнему концу
+    const axis = new THREE.Vector3(), v = new THREE.Vector3();
+    let total = 0;
+    const data = meshes.map(m => {
+      const M = new THREE.Matrix4().multiplyMatrices(Pinv, m.matrixWorld);
+      const P = m.geometry.attributes.position;
+      for (let i = 0; i < P.count; i += 3) { v.fromBufferAttribute(P, i).applyMatrix4(M); const l = v.length(); axis.addScaledVector(v, l); total += l; }
+      return { m, M };
+    });
+    if (axis.lengthSq() < 1e-8) return T;
+    axis.normalize();
+    // «вверх» хвоста — вверх тела, переведённый в пространство шарнира
+    const qb = new THREE.Quaternion(), qp = new THREE.Quaternion();
+    rig.scaleG.getWorldQuaternion(qb); tg.getWorldQuaternion(qp);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(qb).applyQuaternion(qp.invert());
+    const side = new THREE.Vector3().crossVectors(axis, up);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    const up2 = new THREE.Vector3().crossVectors(side, axis).normalize();
+    let L = 0.01;
+    for (const d of data) { const P = d.m.geometry.attributes.position; for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(d.M); L = Math.max(L, v.dot(axis)); } }
+    for (const d of data) {
+      const m = d.m, g0 = m.geometry, g = g0.clone();
+      // своя копия формы: части общие для всех существ; мех-оболочки переводим на копию
+      rig.group.traverse(o => { if (o.geometry === g0) o.geometry = g; });
+      const P = g.attributes.position, N = g.attributes.normal;
+      const p0 = Float32Array.from(P.array), n0 = N ? Float32Array.from(N.array) : null;
+      const bk = new Uint8Array(P.count);
+      for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(d.M); bk[i] = Math.round(G.clamp(v.dot(axis) / L, 0, 1) * (this.BUCKETS - 1)); }
+      // перья на хвосте гнутся вместе с ним
+      const ims = [];
+      m.children.forEach(c => {
+        if (!c.isInstancedMesh || c.geometry === g) return;
+        const base = [], b = new Uint8Array(c.count), tmp = new THREE.Matrix4();
+        for (let i = 0; i < c.count; i++) { c.getMatrixAt(i, tmp); base.push(tmp.clone()); v.setFromMatrixPosition(tmp).applyMatrix4(d.M); b[i] = Math.round(G.clamp(v.dot(axis) / L, 0, 1) * (this.BUCKETS - 1)); }
+        ims.push({ im: c, base, b });
+      });
+      T.meshes.push({ m, g, M: d.M, Mi: new THREE.Matrix4().copy(d.M).invert(), p0, n0, bk, ims, mats: Array.from({ length: this.BUCKETS }, () => new THREE.Matrix4()) });
+    }
+    T.axis = axis; T.side = side; T.up = up2; T.ok = true;
+    return T;
+  },
+
+  bend(T, yaw, pitch, wave, ph) {
+    const B = this.BUCKETS, q = this._q, q2 = this._q2, R = this._m;
+    for (const D of T.meshes) {
+      for (let b = 0; b < B; b++) {
+        const u = b / (B - 1), uu = u * u;
+        const yA = yaw * uu + Math.sin(ph - u * 2.6) * wave * u;
+        const pA = pitch * uu + Math.sin(ph * 0.7 - u * 2.2 + 1.3) * wave * 0.35 * u;
+        q.setFromAxisAngle(T.up, yA); q2.setFromAxisAngle(T.side, pA); q.multiply(q2);
+        R.makeRotationFromQuaternion(q);
+        D.mats[b].multiplyMatrices(D.Mi, R).multiply(D.M);
+      }
+      const P = D.g.attributes.position, A = P.array, N = D.g.attributes.normal, NA = N && N.array, p0 = D.p0, n0 = D.n0;
+      for (let i = 0, j = 0; i < P.count; i++, j += 3) {
+        const e = D.mats[D.bk[i]].elements, x = p0[j], y = p0[j + 1], z = p0[j + 2];
+        A[j] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        A[j + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        A[j + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        if (NA) {
+          const nx = n0[j], ny = n0[j + 1], nz = n0[j + 2];
+          NA[j] = e[0] * nx + e[4] * ny + e[8] * nz; NA[j + 1] = e[1] * nx + e[5] * ny + e[9] * nz; NA[j + 2] = e[2] * nx + e[6] * ny + e[10] * nz;
+        }
+      }
+      P.needsUpdate = true; if (N) N.needsUpdate = true;
+      for (const I of D.ims) {
+        for (let i = 0; i < I.base.length; i++) { R.multiplyMatrices(D.mats[I.b[i]], I.base[i]); I.im.setMatrixAt(i, R); }
+        I.im.instanceMatrix.needsUpdate = true;
+      }
+    }
+  },
+};
+
+(function () {
+  const orig = G.animateRig;
+  G.animateRig = function (rig, s, dt) {
+    const r = orig.call(this, rig, s, dt);
+    try { G.Motion.post(rig, s, dt); } catch (e) { if (!G.Motion._err) { G.Motion._err = true; console.warn('motion', e); } }
+    return r;
+  };
+})();

@@ -628,7 +628,7 @@ G._wingSkinCache = {};
 G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Новые ноги без своей ступни: какая ступня у них по умолчанию.
 // Лазать по скалам умеют существа с когтями-крючьями (и насекомые).
-G.canClimb = function (c) { const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
+G.canClimb = function (c) { if (c.canTreeClimb) return true; const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
 G.RUDDER_TAILS = { crescent: 1, spade: 1 };
 G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
@@ -787,18 +787,21 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
   } else if (flying && !s.glide) {
     // взмах: вниз — крыло прямое, кромка опущена; вверх — локоть и кисть сгибаются, перья/пальцы тянутся следом
     const takeoff = !!s.takeoff, climb = takeoff || (s.vy || 0) > 1;
-    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1);
+    const hov = !!s.hover, flare = (s.landing || 0) > 0.5;
+    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? 1.3 : 1);
     const prev = st.fp || 0;
     st.fp = (prev + dt * fq) % 1;
     if (st.fp < prev) st.beats = (st.beats || 0) + 1;
-    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
+    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : flare ? 1.35 : hov ? 1.25 : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
     const d = u < down ? u / down : 0, up = u >= down ? (u - down) / (1 - down) : 0;
     const ease = (k) => k * k * (3 - 2 * k);
     const ang = u < down ? 1 - 2 * ease(d) : -1 + 2 * ease(up);             // 1 вверху, −1 внизу
     const bend = u >= down ? Math.sin(up * Math.PI) : 0;                    // сгиб на подъёме
     const lagA = Math.sin((u - 0.12) * Math.PI * 2);                        // кончик отстаёт
     const hurt = s.wingHurt ? 0.6 : 1;
-    set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend, (ang * amp + 0.1) * hurt);
+    // зависание: крыло гребёт вперёд-назад «восьмёркой»; посадка: тормозит, загребая вперёд
+    const fig = hov ? ang * (flare ? 0.38 : 0.28) : 0;
+    set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend + fig, (ang * amp + 0.1) * hurt);
     set('E', 0, -(bird ? 0.75 : 0.55) * bend, -0.1 * bend);
     set('W', 0, (bird ? 0.95 : 0.6) * bend, -lagA * (bird ? 0.3 : 0.18));
     // маховые раскрываются «пальцами» на взмахе вниз и сходятся на подъёме
@@ -953,7 +956,7 @@ G.animBoltWing = function (w, s, t, dt, body) {
     const limb = w.parent, fly = s.fly || (s.air && (s.glide || s.spread)), up = fly || s.wingStretch || s.act === 'takeoff' || s.act === 'cast';
     st.fo = G.damp(st.fo, up ? 0 : 1, 6, dt); const out = 1 - st.fo;
     let flap = 0; st.kind = w.userData.arm;
-    if (s.fly && !s.glide) { const f0 = st.fp; st.fp = (st.fp + dt * (s.takeoff ? 4.2 : 2.8)) % 1; if (st.fp < f0) st.beats = (st.beats || 0) + 1; flap = Math.sin(st.fp * Math.PI * 2) * (s.takeoff ? 0.75 : 0.55); }
+    if (s.fly && !s.glide) { const f0 = st.fp; st.fp = (st.fp + dt * (s.takeoff ? 4.2 : s.hover ? 3.6 : 2.8)) % 1; if (st.fp < f0) st.beats = (st.beats || 0) + 1; flap = Math.sin(st.fp * Math.PI * 2) * (s.takeoff ? 0.75 : s.hover ? 0.75 : 0.55); }
     else if (s.glide) flap = Math.sin(t * 2.2) * 0.04;
     else if (s.wingStretch) flap = Math.sin(t * 2) * 0.2;
     limb.rotation.z = limb.rotation.z * (1 - out) + sd * (1.35 + flap) * out;
@@ -1003,10 +1006,10 @@ G.animBoltWing = function (w, s, t, dt, body) {
   }
   if (flying && !s.glide) {
     const fp0 = st.fp; st.kind = 'bird';
-    st.fp = (st.fp + dt * (s.fly && (s.vy || 0) < 1 ? 2.6 : 3.8) * (s.takeoff ? 1.6 : 1)) % 1;
+    st.fp = (st.fp + dt * (s.fly && (s.vy || 0) < 1 ? 2.6 : 3.8) * (s.takeoff ? 1.6 : 1) * (s.hover ? 1.3 : 1)) % 1;
     if (st.fp < fp0) st.beats = (st.beats || 0) + 1;
     const u = st.fp, down = 0.42;
-    flap = (u < down ? 1 - 2 * G.smooth01(u / down) : -1 + 2 * G.smooth01((u - down) / (1 - down))) * 0.85;
+    flap = (u < down ? 1 - 2 * G.smooth01(u / down) : -1 + 2 * G.smooth01((u - down) / (1 - down))) * (s.hover ? 1.05 : 0.85);
     sweep = u >= down ? Math.sin((u - down) / (1 - down) * Math.PI) * 0.35 : 0;
   } else if (s.glide) flap = 0.05 + Math.sin(t * 2.2) * 0.04;
   else if (open) flap = 0.35 + Math.sin(t * 9) * 0.12;

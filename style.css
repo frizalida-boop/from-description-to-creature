@@ -210,3 +210,4 @@ label input[type=range] { width: 160px; vertical-align: middle; }
 .net-list { max-height: 180px; overflow: auto; }
 .net-pack { padding: 10px; margin: 6px 0; }
 #online input, #online select { background: rgba(10,16,34,.8); color: #fff; border: 1px solid rgba(160,180,255,.35); border-radius: 8px; padding: 5px 8px; }
+.build-grid label.dim { opacity: 0.38; pointer-events: none; }

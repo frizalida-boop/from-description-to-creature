@@ -236,13 +236,19 @@ GP.spawnWild = async function (text, seed, opts) {
     // крылатые чаще всего живут на горных уступах и в гнёздах, а днём кружат в небе
     const perches = W.nests.concat((G.LEDGES || []).filter(L => !L.step));
     if (burrow && W.caves.length && hr() < 0.4) { const c = hr.pick(W.caves); x = c.x + (hr() - 0.5) * 8; z = c.z + (hr() - 0.5) * 8; opts.home = { x: c.x, z: c.z }; }
-    else if (flier && perches.length && hr() < 0.8) { const n = hr.pick(perches); x = n.x + (hr() - 0.5) * 3; z = n.z + (hr() - 0.5) * 3; opts.home = { x: n.x, z: n.z }; }
+    else if (flier && perches.length && hr() < 0.8) { const n = hr.pick(perches); x = n.x + (hr() - 0.5) * 3; z = n.z + (hr() - 0.5) * 3; opts.home = { x: n.x, z: n.z }; if (n.tree) { x = n.x; z = n.z; opts.perchAt = G.Canopy.perchAt(n.x, n.z, n.y); } }
+    // древолазы Леса великанов живут на ветвях
+    const climber = ['monkey', 'cat', 'lynx', 'lizard', 'snake', 'squirrel'].indexOf(p.species) >= 0;
+    if (!opts.home && climber && G.Canopy && G.Canopy.perches.length && G.zoneAt(x, z) === 'canopy' && hr() < 0.7) {
+      const P = hr.pick(G.Canopy.perches.filter(q => q.h > 6)); if (P) { x = P.x; z = P.z; opts.home = { x: P.x, z: P.z }; opts.perchAt = P; }
+    }
   }
   if (G.inWater(x, z) && p.body !== 'fish') { const s = this.findLand(x, z); x = s.x; z = s.z; }
   const lvlBase = this.player ? this.player.level : 1;
   const level = opts.level || Math.max(1, Math.round(lvlBase * 0.7 + Math.hypot(x, z) / 45 + G.rng(seed)() - 0.4));
   const w = new G.Creature(this, p, { x, z, level, yaw: Math.random() * 6, friend: opts.friend || 0, isFriend: opts.isFriend, growth: opts.growth, sex: opts.sex });
   if (opts.home) w.wild.home = opts.home;
+  if (opts.perchAt) { w.wild.perch = opts.perchAt; w.pos.y = opts.perchAt.y; w.onGround = true; if (G.canClimb && !G.canClimb(w)) w.canTreeClimb = true; }
   if (G.isSwimmer(w) && G.inWater(x, z)) w.pos.y = (G.heightAt(x, z) + G.swimTop(w)) / 2;
   if (opts.baby) w.wild.isBaby = true;
   if (opts.water) w.wild.water = true;
@@ -538,6 +544,50 @@ GP.flockCenter = function (c) {
   return n ? { x: x / n, z: z / n } : null;
 };
 
+// ---------- Посадка (L): с полёта на площадку, уступ или землю, с анимацией ----------
+GP.landSpot = function (pl) {
+  const R = 22;
+  let best = G.Canopy && G.Canopy.landingSpot(pl, R);
+  const fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw);
+  for (const L of (G.LEDGES || [])) {
+    if (L.step) continue;
+    const dx = L.x - pl.pos.x, dz = L.z - pl.pos.z, d = Math.hypot(dx, dz), dy = pl.pos.y - L.h;
+    if (d > R || dy < -2.5 || dy > 16) continue;
+    if (!best || d < Math.hypot(best.x - pl.pos.x, best.z - pl.pos.z)) best = { x: L.x, z: L.z, y: L.h };
+  }
+  if (best) return best;
+  const gx = pl.pos.x + fx * 5, gz = pl.pos.z + fz * 5, gy = G.heightAt(gx, gz);
+  if (pl.pos.y - gy < 16 && gy > G.WATER_Y - 0.2) return { x: gx, z: gz, y: gy };
+  return null;
+};
+GP.landControl = function (pl, dir, mv, dt, setMul) {
+  const I = G.Input;
+  if (pl.buff.fly <= 0) { pl.landing = null; pl.landK = 0; this.landHintT = 0; return; }
+  if (!pl.landing && (this.landHintT = (this.landHintT || 0) + dt) > 1.5 && !this.landHint) {
+    const sp = this.landSpot(pl);
+    if (sp) { this.landHint = true; this.ui.toast(G.keyName(I.bindings.land) + ' — приземлиться (на ветку, уступ или землю)', 'info', 4); }
+  }
+  if (I.pressed('land')) {
+    if (pl.landing) { pl.landing = null; pl.landK = 0; }
+    else {
+      const sp = this.landSpot(pl);
+      if (sp) { pl.landing = Object.assign(sp, { t: 0 }); this.ui.toast('Заходишь на посадку…', 'info', 1.2); }
+      else this.ui.toast('Слишком высоко или некуда сесть: снизься', 'warn', 1.8);
+    }
+  }
+  const L = pl.landing; if (!L) { pl.landK = 0; return; }
+  L.t += dt;
+  if (L.t > 10 || mv.y < -0.5) { pl.landing = null; pl.landK = 0; return; }
+  const dx = L.x - pl.pos.x, dz = L.z - pl.pos.z, d = Math.hypot(dx, dz), dy = pl.pos.y - L.y;
+  // глиссада: держится над целью тем ниже, чем ближе к ней; в конце — зависание и мягкое касание
+  const want = Math.min(d * 0.45, 8);
+  dir.x = d > 0.25 ? dx / d : 0; dir.z = d > 0.25 ? dz / d : 0;
+  dir.y = G.clamp((want - dy) * 0.6, -1, 0.5);
+  if (d < 1.2) dir.y = -0.75;
+  setMul(G.clamp(d / 9, 0.1, 1));
+  pl.landK = G.clamp(1 - Math.max(d - 1, dy) / 7, 0, 1);
+};
+
 // ---------- Игрок ----------
 GP.updatePlayer = function (dt) {
   const pl = this.player, I = G.Input;
@@ -553,7 +603,8 @@ GP.updatePlayer = function (dt) {
   if (pl.scared && !this.scaredHint) { this.scaredHint = true; this.ui.toast('В темноте страшно: существо без света идёт медленнее. Держись у светящихся грибов.', 'info', 5); }
   let mul = pl.crouch ? 0.45 : 1;
   if (pl.scared) mul *= 0.85;
-  if (I.pressed('jump') && !pl.heldBy && !pl.grip) {
+  if (I.pressed('jump') && pl.treeClimb) { const T = G.Canopy.trees.reduce((a, b) => (Math.hypot(b.x - pl.pos.x, b.z - pl.pos.z) < Math.hypot(a.x - pl.pos.x, a.z - pl.pos.z) ? b : a)); const dx = pl.pos.x - T.x, dz = pl.pos.z - T.z, d = Math.hypot(dx, dz) || 1; pl.vel.set(dx / d * 6, 5, dz / d * 6); pl.treeClimb = false; }
+  else if (I.pressed('jump') && !pl.heldBy && !pl.grip) {
     if (pl.onGround) { pl.vel.y = 7.5 + (pl.p.axes.playfulness > 0.4 ? 1 : 0) + (!pl.wingsFolded && G.hasWings(pl) ? 1.6 : 0); pl.onGround = false; G.Audio.play('jump'); }
   }
   pl.sprintWant = I.isDown('sprint') && !pl.crouch;
@@ -575,6 +626,7 @@ GP.updatePlayer = function (dt) {
     }
   });
   if (I.pressed('interact')) this.interact();
+  this.landControl(pl, dir, mv, dt, (m) => { mul = m; });
   if (I.pressed('nest')) G.Life.startPlace(this, 'nest');
   if (I.pressed('den')) G.Life.startPlace(this, 'den');
   pl.updateCommon(dt, dir, mul);

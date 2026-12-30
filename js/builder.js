@@ -59,6 +59,7 @@ G.Builder = {
   },
   applyPreset(id) {
     const P = this.PRESETS[id]; if (!P) return;
+    const bb = document.getElementById('b-base'); if (bb) { bb.value = ''; this.baseUI(); }
     const set = (k, v) => { const s = document.getElementById(k); if (s && (s.tagName !== 'SELECT' || [...s.options].some(o => o.value === v))) s.value = v; };
     const body = document.getElementById('b-body');
     // сначала убираем лишнее от прошлого выбора (рога, гриву, шипы…), потом ставим своё
@@ -78,6 +79,10 @@ G.Builder = {
     const bodies = Object.keys(A.bySlot).filter(s => s.startsWith('body_'));
     let h = '<div class="build-grid">';
     h += '<label>Готовое существо<select id="b-preset"><option value="">— своё —</option>' + Object.keys(this.PRESETS).filter(k => A.bySlot['body_' + this.PRESETS[k].body.split('|')[0]] && A.bySlot['body_' + this.PRESETS[k].body.split('|')[0]].some(x => x.id === this.PRESETS[k].body.split('|')[1])).map(k => '<option value="' + k + '">' + this.PRESETS[k].name + '</option>').join('') + '</select></label>';
+    // реалистичная модель со скелетом, как у диких существ: своя анатомия, мышцы и мягкий изгиб тела
+    const NPCN = { bat: 'летучая мышь', bear: 'медведь', beetle: 'жук', bird: 'птица', butterfly: 'бабочка', cat: 'кошка', deer: 'олень', dog: 'пёс', dragon: 'дракон', fish: 'рыба', fox: 'лиса', frog: 'лягушка', gnome: 'гном', golem: 'голем', hedgehog: 'ёжик', lizard: 'ящерица', lynx: 'рысь', monkey: 'обезьянка', mouse: 'мышь', octopus: 'осьминог', owl: 'сова', phoenix: 'феникс', rabbit: 'кролик', snake: 'змея', spider: 'паук', turtle: 'черепаха', unicorn: 'единорог', wolf: 'волк', worm: 'червяк' };
+    this.NPCN = NPCN;
+    h += '<label>Модель<select id="b-base"><option value="">из деталей (собери сам)</option>' + (A.bySlot.npc || []).map(x => '<option value="' + x.id + '">реалистичная: ' + (NPCN[x.id] || x.id) + '</option>').join('') + '</select></label>';
     h += '<label>Тело<select id="b-body">' + bodies.map(s => A.bySlot[s].map(x => '<option value="' + s.slice(5) + '|' + x.id + '">' + G.BODY_NAMES[s.slice(5)] + ' · ' + (G.PART_NAMES[x.id] || x.id) + '</option>').join('')).join('') + '</select></label>';
     for (const [slot, name] of this.SLOTS) h += '<label>' + name + '<select id="b-' + slot + '" data-slot="' + slot + '"></select></label>';
     h += '<label>Шкура<select id="b-skin">' + Object.keys(G.SKIN_NAMES).filter(k => A.skins[k]).map(k => '<option value="' + k + '">' + G.SKIN_NAMES[k] + '</option>').join('') + '</select></label>';
@@ -103,6 +108,7 @@ G.Builder = {
     const sel = document.getElementById('b-body');
     sel.value = 'quadruped|feline';
     document.getElementById('b-preset').addEventListener('change', (ev) => this.applyPreset(ev.target.value));
+    document.getElementById('b-base').addEventListener('change', () => { this.baseUI(); this.changed(); });
     sel.addEventListener('change', () => {
       this.fillSlots();
       // пернатый змей сразу получает свой комплект: голову, хвост и перьевые крылья на лапах
@@ -133,11 +139,19 @@ G.Builder = {
       s.closest('label').classList.toggle('hidden', !list.length);
     }
   },
+  // с реалистичной моделью детали и их места не нужны — прячем
+  baseUI() {
+    const on = !!document.getElementById('b-base').value;
+    ['b-body'].concat(this.SLOTS.map(s => 'b-' + s[0])).forEach(id => { const el = document.getElementById(id); if (el) el.closest('label').classList.toggle('dim', on); });
+    document.querySelectorAll('#build-box .build-place, #build-box h4').forEach(el => el.classList.toggle('hidden', on));
+  },
   state() {
     const v = (id) => document.getElementById(id).value;
-    const [body, bodyId] = v('b-body').split('|');
+    let [body, bodyId] = v('b-body').split('|');
     const parts = { npc: null, body: bodyId };
     for (const [slot] of this.SLOTS) parts[slot] = v('b-' + slot) || null;
+    const base = v('b-base'), np = base && G.Assets.parts['npc.' + base];
+    if (np) { parts.npc = base; body = np.bodies[0] || body; parts.wings = /bat|bird|dragon|owl|phoenix|butterfly/.test(base) ? parts.wings || 'npc' : null; }
     const place = {};
     document.querySelectorAll('#build-box .pl-row').forEach(r => { const o = {}; r.querySelectorAll('input').forEach(i => { o[i.dataset.a] = +i.value; }); place[r.dataset.k] = o; });
     return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size'), move: v('b-move'), face: { snout: +v('b-snout'), jaw: +v('b-jaw'), eyes: +v('b-eyes') },

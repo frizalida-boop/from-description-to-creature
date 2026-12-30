@@ -610,6 +610,108 @@ for i in range(2):
         a = [0.02, 0.98, 1.25, 1.5, 1.75][k] * math.pi
         blob('boulder', 'stone', p, (math.cos(a) * (R + 0.6), 0.3, math.sin(a) * (R + 0.6) * 0.9 + 0.8), random.uniform(0.6, 1.2), sub=2, amp=0.35, freq=1.3, seed=240 + k + i * 9, flat_bottom=True, smooth=False)
 
+# ================================================================ GIANT TREES
+# Дерево-великан: ствол в обхват 6 м, корни-подпорки, толстые ветви-площадки на разной высоте,
+# огромные шляпки трутовиков-полок на стволе, лианы и мох. Площадки (куда можно сесть) — в extras «perches».
+def giant_tree(name, seed, H):
+    import json
+    random.seed(seed)
+    perches = []
+    def trunk_r(y): return 3.0 * max(0.0, 1 - y / (H + 6)) ** 1.1 + 0.45
+    pts = []
+    for k in range(11):
+        y = H * k / 10
+        pts.append(((math.sin(k * 0.9 + seed) * 0.35 * k / 10, y, math.cos(k * 0.7 + seed) * 0.35 * k / 10), trunk_r(y)))
+    skin_tree('trunk', 'bark', p_cur[0], pts, [(k, k + 1) for k in range(10)], 1)
+    # корни-подпорки
+    for k in range(8):
+        a = k / 8 * 6.283 + random.uniform(-0.2, 0.2); L = random.uniform(6, 8.5)
+        ca, sa = math.cos(a), math.sin(a)
+        skin_tree('root', 'bark', p_cur[0], [((ca * 1.6, 3.2, sa * 1.6), 1.25), ((ca * L * 0.45, 1.0, sa * L * 0.45), 0.75), ((ca * L * 0.8, 0.0, sa * L * 0.8), 0.4), ((ca * L, -0.4, sa * L), 0.12)], [(0, 1), (1, 2), (2, 3)])
+    # ветви-площадки
+    hs = [H * f for f in (0.3, 0.41, 0.52, 0.62, 0.72, 0.81)]
+    a0 = random.uniform(0, 6.283)
+    tips = []
+    for i, h in enumerate(hs):
+        a = a0 + i * 2.39996; ca, sa = math.cos(a), math.sin(a)
+        L = random.uniform(9.5, 12.5) * (1.0 - i * 0.05)
+        rr = [1.05, 0.95, 0.8, 0.62, 0.42, 0.25]
+        ds = [0, L * 0.25, L * 0.5, L * 0.72, L * 0.9, L]
+        nodes = []
+        for d, r in zip(ds, rr):
+            nodes.append(((ca * d, h + d * 0.07 + (d / L) ** 2 * 1.2, sa * d), r))
+        skin_tree('limb', 'bark', p_cur[0], nodes, [(k, k + 1) for k in range(len(nodes) - 1)], 1)
+        tips.append(nodes[-1][0])
+        # площадки вдоль ветви
+        for d in (trunk_r(h) + 0.9, L * 0.45, L * 0.7):
+            t = d / L; idx = min(4, int(t * 5))
+            r_l = rr[0] + (rr[-1] - rr[0]) * t
+            y = h + d * 0.07 + t * t * 1.2 + r_l * 0.92
+            px, pz = ca * d, sa * d
+            perches.append([round(px, 2), round(y, 2), round(pz, 2), round(r_l + 0.45, 2)])
+            blob('moss', 'moss', p_cur[0], (px, y - 0.12, pz), 1.0, sub=2, amp=0.2, freq=2, seed=seed + i * 7 + int(d), scale=((r_l + 0.6) * 1.2, 0.16, r_l + 0.5), flat_bottom=True)
+        # тонкие ветки вверх с кронами на конце и середине ветви
+        for d in (L * 0.6, L):
+            t = d / L
+            bx, by, bz = ca * d, h + d * 0.07 + t * t * 1.2, sa * d
+            for q in range(2):
+                b2 = a + random.uniform(-1.2, 1.2)
+                tp = (bx + math.cos(b2) * 2.2, by + random.uniform(2.0, 3.2), bz + math.sin(b2) * 2.2)
+                skin_tree('twig', 'bark', p_cur[0], [((bx, by, bz), 0.28), (tp, 0.08)], [(0, 1)])
+                tips.append(tp)
+        # лианы с ветви
+        for q in range(2):
+            d = L * random.uniform(0.35, 0.95); t = d / L
+            vine(p_cur[0], (ca * d, h + d * 0.07 + t * t * 1.2 - 0.5, sa * d), random.uniform(4, 9), seed * 31 + i * 3 + q)
+    # вершина
+    for q in range(5):
+        a = q / 5 * 6.283 + 0.4
+        tp = (math.cos(a) * 3.5, H + random.uniform(1.5, 3.5), math.sin(a) * 3.5)
+        skin_tree('twig', 'bark', p_cur[0], [((0, H - 2, 0), 0.5), (tp, 0.12)], [(0, 1)])
+        tips.append(tp)
+    tips.append((0, H + 2.5, 0))
+    # кроны: большие пятна листвы и кружево листьев по краю
+    for k, tp in enumerate(tips):
+        r = random.uniform(2.6, 3.6)
+        c = (tp[0], tp[1] + 0.6, tp[2])
+        blob('crown', 'leaves', p_cur[0], c, r * 0.8, sub=1, amp=0.4, freq=1.6, seed=k + seed * 3, scale=(1, 0.62, 1))
+        for q in range(12):
+            th = random.uniform(0, 6.283); ph = random.uniform(-0.5, 1.2)
+            o = Vector((math.cos(th) * math.cos(ph), math.sin(ph) * 0.62, math.sin(th) * math.cos(ph)))
+            b = Vector(c) + o * r * 0.62
+            d = (o * 0.7 + Vector((random.uniform(-0.25, 0.25), -0.35, random.uniform(-0.25, 0.25)))).normalized()
+            sd = d.cross(Vector((0, 1, 0)))
+            if sd.length < 0.1: sd = Vector((1, 0, 0))
+            card('leaf', 'leafcard', p_cur[0], (b.x, b.y, b.z), d, sd, r * 0.8, r * 0.85, droop=0.1, segs=1)
+    # трутовики-полки на стволе: широкие ступени, по ним можно забраться
+    for k, y in enumerate((5.5, 9.0, 12.5)):
+        a = a0 + 1.2 + k * 2.1; ca, sa = math.cos(a), math.sin(a)
+        rt = trunk_r(y); w = 1.5 - k * 0.15
+        cx, cz = ca * (rt + w * 0.55), sa * (rt + w * 0.55)
+        blob('bracket', 'bracket', p_cur[0], (cx, y, cz), w, sub=2, amp=0.08, freq=1.5, seed=seed + 50 + k, scale=(1.1, 0.18, 1.0), flat_bottom=True)
+        perches.append([round(cx, 2), round(y + w * 0.17, 2), round(cz, 2), round(w * 0.85, 2)])
+    # мох у корней и грибы
+    for k in range(6):
+        a = k * 1.05 + 0.3
+        blob('moss', 'moss', p_cur[0], (math.cos(a) * 3.4, 0.25, math.sin(a) * 3.4), random.uniform(0.9, 1.4), sub=2, amp=0.3, freq=2, seed=seed + 70 + k, scale=(1.4, 0.4, 1.1), flat_bottom=True)
+    for k in range(9):
+        a = random.uniform(0, 6.283); d = random.uniform(3.3, 6.5)
+        bx, bz = math.cos(a) * d, math.sin(a) * d; hh = random.uniform(0.18, 0.4); cr = hh * random.uniform(0.7, 1.0)
+        skin_tree('stem', 'shroomstem', p_cur[0], [((bx, 0, bz), cr * 0.22), ((bx, hh, bz), cr * 0.18)], [(0, 1)])
+        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=5, radius=cr)
+        for v in bm.verts:
+            if v.co.z < 0: v.co.z *= 0.12
+            v.co.z *= 0.6
+        bmesh.ops.translate(bm, vec=G(bx, hh, bz), verts=bm.verts)
+        to_obj('shroom', bm, 'shroomcap' if k % 3 else 'shroomtan', p_cur[0], uvs=2.5)
+    p_cur[0]['perches'] = json.dumps(perches)
+    p_cur[0]['trunk'] = json.dumps([3.45, H])
+
+p_cur = [None]
+for i, H in enumerate((44, 52)):
+    p_cur[0] = prop('giant_tree_%d' % i, zone='canopy', collide=3.4)
+    giant_tree('giant_tree_%d' % i, 400 + i * 17, H)
+
 # nest for sky pillars
 p = prop('nest', zone='mountains')
 random.seed(260)

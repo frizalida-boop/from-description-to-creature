@@ -17,6 +17,7 @@ G.ZONES = {
   desert:    { name: 'Знойная пустыня',  x: 235,  z: 40,   ground: [0x6a5434, 0x806a44], species: ['змея', 'ящерица', 'жук', 'паук', 'рысь', 'лиса', 'птица'], looks: ['золотая', 'рыжая', 'чешуйчатая'] },
   swamp:     { name: 'Туманное болото',  x: -190, z: 160,  ground: [0x1b2818, 0x283220], species: ['лягушка', 'змея', 'ящерица', 'черепаха', 'жук', 'гусеница', 'летучая мышь'], looks: ['зелёная', 'теневая', 'чешуйчатая'] },
   volcano:   { name: 'Огненный вулкан',  x: 175,  z: -175, ground: [0x1c1616, 0x2c1e1a], species: ['дракон', 'феникс', 'голем', 'ящерица', 'жук', 'змея'], looks: ['огненная', 'каменная', 'чёрная'] },
+  canopy:    { name: 'Лес великанов',    x: -70,  z: -105, ground: [0x15301e, 0x21402a], species: ['обезьянка', 'сова', 'птица', 'рысь', 'кошка', 'летучая мышь', 'феникс', 'дракон', 'ящерица', 'змея', 'бабочка'], looks: ['зелёная', 'пушистая', 'золотая'] },
   tundra:    { name: 'Ледяная тундра',   x: -170, z: -185, ground: [0x7a8598, 0x93a0b4], species: ['волк', 'медведь', 'сова', 'олень', 'кролик', 'лиса', 'птица'], looks: ['белая', 'ледяная', 'пушистая', 'серебристая'] },
 };
 // Вулкан: конус с кратером и лавой внутри
@@ -235,7 +236,8 @@ G.PropLib = function () {
       const parts = Object.keys(byMat).map(k => ({ name: k, mat: this.fixMat(byMat[k].mat), geo: G.mergeGeos(byMat[k].geos) }));
       const ud = o.userData || {};
       const box = new THREE.Box3(); parts.forEach(p => { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox); });
-      this.props[m[1]] = { parts, collide: +ud.collide || 0, glow: !!ud.glow, berries: !!ud.berries, height: box.max.y, camR: box.max.y > 3 ? Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z) * 0.7 : 0, tris: parts.reduce((s, p) => s + (p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3, 0) };
+      const js = (v) => { try { return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+      this.props[m[1]] = { parts, perches: js(ud.perches), trunk: js(ud.trunk), collide: +ud.collide || 0, glow: !!ud.glow, berries: !!ud.berries, height: box.max.y, camR: box.max.y > 3 ? Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z) * 0.7 : 0, tris: parts.reduce((s, p) => s + (p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3, 0) };
     });
   }
   this.fromBlender = Object.keys(this.props).length > 0;
@@ -615,8 +617,11 @@ G.World = function (scene, quality) {
     this.nests.push({ x: L.x, z: L.z, y: L.h, egg: L.egg || null });
     for (let k = 0; k < 2; k++) { const a = Math.atan2(-L.out.z, -L.out.x) + (k - 0.5) * 1.4; put('rock_' + (k * 2), L.x + Math.cos(a) * L.r * 0.9, L.z + Math.sin(a) * L.r * 0.9, r.range(0.8, 1.2), { noCollide: true }); }
   }
+  // Лес великанов: огромные деревья с ветвями-площадками
+  if (G.Canopy) G.Canopy.place(this, put, free, r);
   // Деревья и всё остальное по зонам: [prop, плотность на 1000 м², масштаб]
   const flora = {
+    canopy: [['oak_2', 2.2, 0.9, 1.5], ['oak_0', 1.5, 0.9, 1.4], ['pine_1', 2, 0.9, 1.5], ['mossy_log_0', 1.4, 0.9, 1.4], ['mossy_log_1', 1.4, 0.9, 1.4], ['fern', 18, 0.8, 1.6], ['rock_1', 0.8, 0.5, 1.3], ['mushroom_1', 0.8, 0.8, 1.3]],
     forest: [['pine_0', 13, 0.75, 1.6], ['pine_1', 9, 0.75, 1.5], ['pine_2', 9, 0.75, 1.6], ['oak_0', 3.5, 0.8, 1.5], ['oak_1', 2.8, 0.8, 1.5], ['oak_2', 1.6, 0.85, 1.4], ['mossy_log_0', 0.9, 0.8, 1.3], ['mossy_log_1', 0.9, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
     lake: [['oak_0', 3.5, 0.8, 1.4], ['oak_1', 3, 0.8, 1.4], ['oak_2', 1.4, 0.85, 1.3], ['pine_2', 3, 0.8, 1.4], ['mossy_log_0', 0.6, 0.8, 1.2], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
     mountains: [['pine_snow', 8, 0.7, 1.5], ['pine_2', 4, 0.7, 1.3], ['log', 0.4, 0.8, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
@@ -631,7 +636,7 @@ G.World = function (scene, quality) {
   };
   const qk = quality === 'low' ? 0.6 : quality === 'high' ? 1.15 : 1;
   const area = Math.PI * G.WORLD_R * G.WORLD_R / 1000;
-  const zoneShare = { forest: 0.115, lake: 0.067, mountains: 0.081, mushroom: 0.062, ruins: 0.062, meadow: 0.062, ocean: 0.03, desert: 0.11, swamp: 0.09, volcano: 0.08, tundra: 0.1 };
+  const zoneShare = { forest: 0.115, lake: 0.067, mountains: 0.081, mushroom: 0.062, ruins: 0.062, meadow: 0.062, ocean: 0.03, desert: 0.11, swamp: 0.09, volcano: 0.08, tundra: 0.1, canopy: 0.06 };
   for (const zk in flora) {
     for (const [name, dens, s0, s1] of flora[zk]) {
       const want = Math.round(dens * area * zoneShare[zk] * qk);

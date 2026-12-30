@@ -420,6 +420,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
       }
     }
   }
+  if (G.Canopy && !flying && !water) G.Canopy.climb(this, wantDir, dt);
   const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
   // инерция: крупные разгоняются и тормозят медленнее, торможение чуть резче разгона
   const heavy = 1 / Math.max(1, Math.sqrt(this.p.size * (this.gScale || 1)));
@@ -430,7 +431,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   if (this.dashT > 0) this.dashT -= dt;
 
   // гравитация
-  const ground = G.heightAt(this.pos.x, this.pos.z);
+  const ground = G.Canopy ? G.Canopy.groundAt(this.pos.x, this.pos.z, this.pos.y) : G.heightAt(this.pos.x, this.pos.z);
   // ныряльщики: под водой свободно плывут вверх, вниз и в любую сторону
   const swimmer = G.isSwimmer(this), top = G.swimTop(this);
   const diving = swimmer && !flying && ground < top - 0.3 && this.pos.y < G.WATER_Y - 0.1 && !(this.leapT > 0);
@@ -448,6 +449,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     if (this.pos.y > Math.max(ground + 40, 90)) vy = Math.min(vy, 0);
     if (this.diveT > 0) this.diveT -= dt;
     else this.vel.y = G.damp(this.vel.y, vy + Math.sin(this.anim.time * 2.4) * 0.35, 3, dt);
+  } else if (this.treeClimb) {
+    // держится когтями за ствол: скорость задаёт лазание
   } else {
     this.vel.y -= 22 * dt;
     if (this.climbing) this.vel.y = Math.max(this.vel.y, -4); // спускается по скале, а не падает
@@ -474,6 +477,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     if (flying && this.isPlayer && wantDir.y < 0) this.endFlight();
   } else this.onGround = this.pos.y - fl < 0.05;
   if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, this.rig.radius * 0.8, this.p.size);
+  if (G.Canopy) G.Canopy.collide(this);
   }
 
   // поворот по движению
@@ -527,7 +531,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   G.animateRig(this.rig, {
     phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
     style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
-    air: !this.onGround && !this.diving, glide: flying && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
+    air: !this.onGround && !this.diving && !this.treeClimb, glide: flying && !(hs < 2.6 || this.landing) && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, hover: flying && !this.onGround && (hs < 2.6 || !!this.landing), landing: this.landK || 0, climb: !!this.treeClimb, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
     act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0 || !!this.resting,
     happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
@@ -596,9 +600,10 @@ C.updateWild = function (dt) {
       if (!w.wanderTo || G.dist2(this.pos.x, this.pos.z, w.wanderTo.x, w.wanderTo.z) < 1.5) {
         w.wanderWait = (w.wanderWait || 0) - dt;
         if (w.wanderWait <= 0) {
-          const ang = w.r() * Math.PI * 2, rad = 3 + w.r() * 10;
-          let cx = w.home.x, cz = w.home.z;
-          const flock = game.flockCenter(this);
+          const onPerch = w.perch && this.pos.y > G.heightAt(this.pos.x, this.pos.z) + 2;
+          const ang = w.r() * Math.PI * 2, rad = onPerch ? w.r() * w.perch.r * 0.55 : 3 + w.r() * 10;
+          let cx = onPerch ? w.perch.x : w.home.x, cz = onPerch ? w.perch.z : w.home.z;
+          const flock = onPerch ? null : game.flockCenter(this);
           if (flock) { cx = (cx + flock.x * 2) / 3; cz = (cz + flock.z * 2) / 3; }
           w.wanderTo = { x: cx + Math.cos(ang) * rad, z: cz + Math.sin(ang) * rad };
           if (G.heightAt(w.wanderTo.x, w.wanderTo.z) < G.WATER_Y && this.p.body !== 'fish' && this.abilities.indexOf('swim') < 0) w.wanderTo = { x: w.home.x, z: w.home.z };
