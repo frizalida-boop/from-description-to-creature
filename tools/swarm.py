@@ -95,6 +95,10 @@ def ask(model, prompt, key, max_tokens, pacer):
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(encoding='utf-8'); sys.stderr.reconfigure(encoding='utf-8')   # Cyrillic folder names crashed print on Windows
+    except Exception:
+        pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('task', nargs='?', help='task text')
     ap.add_argument('--file', help='read the task from a file')
