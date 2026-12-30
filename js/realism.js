@@ -185,7 +185,7 @@ G.Realism = {
     const meshes = this.bodyMeshes(rig);
     if (!meshes.length) return;
     const r = G.rng((p.seed || 1) * 31 + 7);
-    const H = rig.height || 1, len0 = G.clamp(H * 0.047, 0.026, 0.18) * G.clamp(L, 0.4, 2);
+    const H = rig.height || 1, len0 = G.clamp(H * 0.04, 0.022, 0.16) * G.clamp(L, 0.4, 2);   // smaller feathers, packed closer
     // глаза и ноздри не закрываем перьями
     const eyesAt = [], gi0 = new THREE.Matrix4().copy(rig.group.matrixWorld).invert();
     rig.group.traverse(o => { if (o.isMesh && !Array.isArray(o.material) && /eye/i.test(o.material.name || '')) { o.geometry.computeBoundingSphere(); const c = o.geometry.boundingSphere.center.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(gi0, o.matrixWorld)); eyesAt.push(c); } });
@@ -196,7 +196,7 @@ G.Realism = {
     const geo = this.featherGeo(), mat = this.featherMat(rig);
     const all = meshes.map(m => ({ m, T: this.tris(rig, m) }));
     const totalArea = all.reduce((s, x) => s + x.T.list.reduce((q, t) => q + t.area, 0), 0);
-    const cap = 4200, want = Math.min(cap, Math.ceil(totalArea / (len0 * len0 * 0.2)));
+    const cap = 11000, want = Math.min(cap, Math.ceil(totalArea / (len0 * len0 * 0.1)));
     const inv = new THREE.Matrix4(), F = new THREE.Matrix4(), col = new THREE.Color();
     const rx = new THREE.Vector3(), ux = new THREE.Vector3(), fx = new THREE.Vector3();
     for (const { m, T } of all) {

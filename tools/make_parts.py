@@ -437,6 +437,37 @@ def anat_head(p, A, eye):
         for s in ((-1, 1) if x else (1,)):
             prim('tooth', 'cone', (s * x, y - ln * 0.5 * math.cos(tilt), z + ln * 0.5 * math.sin(tilt)), (wd, ln * 0.5, wd), 'horn_ivory', p, rot=(math.pi - tilt, 0, 0), seg=6)
 
+def mane_locks(p, rings, mat='secondary', seed=1):
+    """Hair locks: each ring (radius, n, length, thickness, y_off, z_off, flow_back, droop). Locks start on the ring,
+    go outwards and back, curve and taper; every lock a little different, so it reads as hair, not spikes."""
+    import random
+    rnd = random.Random(seed)
+    for (R, n, ln, th, yo, zo, fb, dr, lo, hi) in rings:
+        for i in range(n):
+            a = lo + (hi - lo) * (i + rnd.random() * 0.6) / n
+            ca, sa = math.cos(a), math.sin(a)
+            l = ln * (0.8 + rnd.random() * 0.4); t = th * (0.8 + rnd.random() * 0.4)
+            pts = []
+            wv = (rnd.random() - 0.5) * 0.5          # each lock waves a little to its own side
+            for k in range(5):
+                u = k / 4.0
+                r = R + l * u * 0.75
+                side = wv * math.sin(u * math.pi) * l * 0.3
+                pts.append((ca * r - sa * side, yo + sa * r + ca * side - dr * l * u * u, zo - fb * l * u - 0.03 * u * u,
+                            (t * (1 - 0.55 * u) + 0.003, t * 0.6 * (1 - 0.55 * u) + 0.002)))
+            chain('lock', pts, mat, p, levels=1)
+
+def hair_volume(p, R, yo, zo, n, rr, lo, hi, mat='secondary', seed=1):
+    """Lumpy mass of hair clumps under the locks, so the mane is full and not see-through."""
+    import random
+    rnd = random.Random(seed)
+    E = []
+    for i in range(n):
+        a = lo + (hi - lo) * rnd.random()
+        r = R * (0.85 + rnd.random() * 0.35)
+        E.append((1, (math.cos(a) * r, yo + math.sin(a) * r, zo - rnd.random() * 0.08), (rr * (0.7 + rnd.random() * 0.5), rr * (0.7 + rnd.random() * 0.5), rr * (0.8 + rnd.random() * 0.6))))
+    meta_mesh('volume', E, mat, p, res=0.008, faces=2200)
+
 def head(pid, species, tags, bodies, skull, snout, eye, ears_at, horns_at, jaw=None, extra=None):
     p = part('head', pid, tags, species, bodies)
     (sz, sr) = skull
@@ -500,7 +531,8 @@ ANAT = {
                     add=[('m', (0.035, 0.03, 0.3), (0.036, 0.032, 0.032))],
                     mouth=(-0.01, 0.16, 0.32, 0.09, -0.004), nose=('pad', 0.085, 0.33, 0.026, 0.02), cut=[], pale=(-0.008, 0.15),
                     teeth=[(0.03, 0.0, 0.3, 0.03, 0.007, 0.05)],
-                    extra=lambda p: [prim('ruff', 'sphere', (math.sin(a) * 0.15, 0.06 + math.cos(a) * 0.15, -0.01 - 0.02 * abs(a)), (0.09, 0.09, 0.08), 'secondary', p) for a in [-2.4 + 4.8 * i / 9 for i in range(10)]]),
+                    extra=lambda p: (hair_volume(p, 0.14, 0.06, -0.04, 34, 0.055, -0.75, 3.89, seed=6),
+                                     mane_locks(p, [(0.13, 32, 0.1, 0.045, 0.06, -0.03, 0.6, 0.25, -0.8, 3.94), (0.16, 34, 0.13, 0.048, 0.05, -0.07, 0.85, 0.4, -0.9, 4.04)], seed=7))),
     'ursine': dict(cran=(0.075, 0.08, 0.15, 0.13, 0.14), brow=0.7, cheek=1.4, cheek_x=1.25, lid=0.7, sagittal=True,
                    muz=[(0.05, 0.21, 0.09, 0.075), (0.04, 0.29, 0.072, 0.06), (0.04, 0.36, 0.06, 0.052)],
                    jaw=[(-0.04, 0.16, 0.08, 0.06), (-0.04, 0.27, 0.06, 0.042), (-0.032, 0.35, 0.045, 0.032)],
@@ -630,15 +662,67 @@ def ears(pid, tags, species, build):
     for s in (-1, 1): build(p, s)
     return p
 
-ears('tall', 'forest,predator', 'wolf,fox,lynx,deer,unicorn,bat', lambda p, s: (chain('ear', [(s * 0.06, 0.0, 0, (0.045, 0.02)), (s * 0.08, 0.12, -0.01, (0.035, 0.015)), (s * 0.09, 0.22, -0.02, 0.006)], 'primary', p, levels=1),
-                                                                                chain('inner', [(s * 0.06, 0.02, 0.012, (0.028, 0.01)), (s * 0.08, 0.13, 0.002, (0.02, 0.008))], 'secondary', p, levels=1)))
-ears('small', 'agile', 'cat,dog,wolf,fox', lambda p, s: chain('ear', [(s * 0.07, 0.0, 0, (0.04, 0.018)), (s * 0.085, 0.1, -0.01, 0.006)], 'primary', p, levels=1))
-ears('round', 'strong,prey', 'bear,mouse,hedgehog,monkey', lambda p, s: prim('ear', 'sphere', (s * 0.1, 0.02, -0.01), (0.05, 0.05, 0.02), 'primary', p))
-ears('long', 'prey,agile', 'rabbit', lambda p, s: chain('ear', [(s * 0.04, 0.0, 0, (0.04, 0.02)), (s * 0.06, 0.18, -0.03, (0.045, 0.016)), (s * 0.07, 0.34, -0.06, 0.012)], 'primary', p, levels=1))
-ears('tufted', 'stealth,predator,night', 'lynx,owl', lambda p, s: (chain('ear', [(s * 0.07, 0.0, 0, (0.04, 0.018)), (s * 0.09, 0.13, -0.01, 0.01)], 'primary', p, levels=1),
-                                                                     chain('tuft', [(s * 0.09, 0.13, -0.01, 0.008), (s * 0.1, 0.22, -0.02, 0.003)], 'dark', p, levels=1)))
+# ---- real ear shells (2026-12-30): cupped leaf with a thick rim, lighter inner skin, hair inside
+def ear_shell(p, s, x0, L, W, a=0.3, e=0.8, cup=0.35, splay=0.35, back=0.2, yaw=0.35, droop=0.0, curl=0.0, hair=6, tuft=None, inner=True, th=0.006):
+    """Ear on side s. L length, W half width at the widest; a/e shape the outline (a: base fraction, e<1 rounder);
+    cup: how deep the bowl is; splay: lean outwards; back: lean back; yaw: opening turned outwards; droop: hangs down (dog)."""
+    nu, nv = 9, 7
+    def frame(u):
+        # spine of the ear: goes up, bends down for droopy ears
+        ang = droop * u * math.pi * 0.9
+        y = L * (math.sin(ang) / max(1e-3, droop * math.pi * 0.9) if droop else u)
+        z = -L * ((1 - math.cos(ang)) / max(1e-3, droop * math.pi * 0.9) if droop else 0) - curl * L * u * u
+        return y, z
+    def wid(u): return W * max(0.0, math.sin(math.pi * (a + (1 - a) * min(u, 0.999)))) ** e
+    def place(x, y, z):
+        # lean out (about z), back (about x), turn the opening out (about y), then move to the base
+        cs, sn = math.cos(s * splay), math.sin(s * splay)
+        x, y = x * cs + y * sn * s * s, -x * sn * s * s + y * cs
+        cb, sb = math.cos(back), math.sin(back)
+        y, z = y * cb + z * sb, -y * sb + z * cb
+        cy, sy = math.cos(s * yaw), math.sin(s * yaw)
+        x, z = x * cy + z * sy, -x * sy + z * cy
+        return (s * x0 + x, y, z)
+    def surf(name, mat, scale, off, thick):
+        bm = bmesh.new(); vs = []
+        for i in range(nu + 1):
+            u = i / nu; y, z = frame(u); w = wid(u) * scale
+            row = []
+            for j in range(nv + 1):
+                v = -1 + 2 * j / nv
+                bowl = cup * W * (1 - v * v) * math.sin(math.pi * min(1, u * 1.1 + 0.05)) ** 0.6
+                row.append(bm.verts.new(G(*place(v * w, y, z - bowl + off))))
+            vs.append(row)
+        for i in range(nu):
+            for j in range(nv):
+                bm.faces.new((vs[i][j], vs[i][j + 1], vs[i + 1][j + 1], vs[i + 1][j]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+        ob = bpy.data.objects.new(uname(name), me); coll.objects.link(ob)
+        so = ob.modifiers.new('so', 'SOLIDIFY'); so.thickness = thick; so.offset = 0
+        sb = ob.modifiers.new('sub', 'SUBSURF'); sb.levels = 1; sb.render_levels = 1
+        bake(ob)
+        return finish(ob, mat, p)
+    surf('ear', 'primary', 1.0, 0.0, th * 1.8)
+    if inner:
+        surf('inner', 'secondary', 0.72, th * 1.4, th * 0.6)
+    # hair inside the ear: thin strands from the bowl, pointing up and out
+    for k in range(hair):
+        u = 0.15 + 0.5 * (k / max(1, hair - 1)); y, z = frame(u); v = ((k * 0.618) % 1) * 1.2 - 0.6
+        b0 = place(v * wid(u) * 0.5, y, z + th * 2)
+        b1 = place(v * wid(u) * 0.8 + s * 0.0, y + L * 0.22, z + th * 2 + W * 0.25)
+        chain('hair', [(*b0, 0.0028), (*b1, 0.0008)], 'secondary', p, levels=1)
+    if tuft:   # lynx tuft at the tip
+        y, z = frame(1.0); t0 = place(0, y - L * 0.04, z); t1 = place(0, y + tuft, z - tuft * 0.15)
+        chain('tuft', [(*t0, 0.007), (*t1, 0.0015)], 'dark', p, levels=1)
+
+ears('tall', 'forest,predator', 'wolf,fox,lynx,deer,unicorn,bat', lambda p, s: ear_shell(p, s, 0.065, 0.2, 0.05, a=0.3, e=0.85, cup=0.45, splay=0.3, back=0.15, yaw=0.3, hair=7))
+ears('small', 'agile', 'cat,dog,wolf,fox', lambda p, s: ear_shell(p, s, 0.07, 0.11, 0.045, a=0.25, e=0.75, cup=0.4, splay=0.4, back=0.1, yaw=0.4, hair=5))
+ears('round', 'strong,prey', 'bear,mouse,hedgehog,monkey', lambda p, s: ear_shell(p, s, 0.095, 0.075, 0.048, a=0.12, e=0.45, cup=0.5, splay=0.55, back=0.2, yaw=0.3, hair=4, th=0.008))
+ears('long', 'prey,agile', 'rabbit', lambda p, s: ear_shell(p, s, 0.045, 0.34, 0.05, a=0.1, e=0.55, cup=0.45, splay=0.18, back=0.3, yaw=0.25, curl=0.05, hair=8))
+ears('tufted', 'stealth,predator,night', 'lynx,owl', lambda p, s: ear_shell(p, s, 0.07, 0.14, 0.045, a=0.25, e=0.85, cup=0.4, splay=0.3, back=0.1, yaw=0.35, hair=6, tuft=0.08))
 ears('frills', 'fire,magic,water', 'dragon,lizard,fish,snake', lambda p, s: flat('frill', [(s * 0.05, 0.0), (s * 0.18, -0.1), (s * 0.12, -0.18), (s * 0.04, -0.08)], 'secondary_membrane', p, axis='xz', y=0.0))
-ears('pointed', 'magic', 'gnome', lambda p, s: chain('ear', [(s * 0.11, 0.0, 0, (0.03, 0.012)), (s * 0.22, 0.05, -0.04, 0.005)], 'primary', p, levels=1))
+ears('pointed', 'magic', 'gnome', lambda p, s: ear_shell(p, s, 0.1, 0.13, 0.03, a=0.3, e=0.9, cup=0.35, splay=1.15, back=0.35, yaw=0.5, hair=0, th=0.005))
 
 def horns(pid, tags, species, build):
     p = part('horns', pid, tags, species); build(p); return p
@@ -870,9 +954,8 @@ head('pug', '', 'night,playful', 'quadruped,bird', ((0, 0.06, 0.06), 0.13), [(0,
      extra=nose((0, 0.04, 0.22), 0.03))
 # ================================================================ MORE CHOICES (builder)
 # extra ears, horns, tails, wings, legs
-ears('floppy', 'playful,forest', 'dog', lambda p, s: chain('ear', [(s * 0.07, 0.0, 0, (0.045, 0.015)), (s * 0.12, -0.04, -0.01, (0.05, 0.014)), (s * 0.13, -0.14, 0.0, (0.04, 0.012))], 'primary', p, levels=1))
-ears('bat', 'night', 'bat', lambda p, s: (chain('ear', [(s * 0.06, 0.0, 0, (0.06, 0.015)), (s * 0.13, 0.16, -0.02, (0.06, 0.012)), (s * 0.16, 0.3, -0.03, 0.008)], 'primary', p, levels=1),
-                                            chain('inner', [(s * 0.065, 0.02, 0.012, (0.04, 0.008)), (s * 0.13, 0.17, -0.005, (0.035, 0.008))], 'secondary', p, levels=1)))
+ears('floppy', 'playful,forest', 'dog', lambda p, s: ear_shell(p, s, 0.075, 0.18, 0.05, a=0.15, e=0.5, cup=0.15, splay=1.2, back=0.2, yaw=0.9, droop=0.75, hair=0, inner=False, th=0.008))
+ears('bat', 'night', 'bat', lambda p, s: ear_shell(p, s, 0.07, 0.3, 0.075, a=0.2, e=0.7, cup=0.5, splay=0.45, back=0.1, yaw=0.3, hair=6))
 horns('bull', 'strong', 'bear', lambda p: [chain('horn', [(s * 0.07, 0, 0, 0.035), (s * 0.18, 0.02, 0.02, 0.028), (s * 0.26, 0.1, 0.06, 0.018), (s * 0.27, 0.18, 0.1, 0.005)], 'horn', p, levels=1) for s in (-1, 1)])
 horns('devil', 'fire,shadow', 'dragon', lambda p: [chain('horn', [(s * 0.06, 0, 0, 0.025), (s * 0.09, 0.08, -0.02, 0.016), (s * 0.08, 0.14, 0.02, 0.004)], 'horn', p, levels=1) for s in (-1, 1)])
 horns('nubs', 'prey', 'deer', lambda p: [prim('nub', 'cone', (s * 0.06, 0.03, 0), (0.025, 0.035, 0.025), 'horn', p, seg=8) for s in (-1, 1)])
@@ -1320,13 +1403,29 @@ foot('moonfoot', 'night,stealth', moonfoot)
 # manes at the neck socket (ring around the neck)
 def mane(pid, tags, build):
     p = part('mane', pid, tags, ''); build(p); return p
-mane('lion', 'strong,predator', lambda p: [prim('tuft', 'cone', (math.cos(a) * 0.13, 0.04 + math.sin(a) * 0.13, 0.02 - 0.03 * (i % 2)), (0.05, 0.14, 0.05), 'secondary', p, rot=(0, 0, a - math.pi / 2), seg=7)
-                                           for i, a in enumerate([j / 16 * math.pi * 2 for j in range(16)]) if math.sin(a) > -0.6])
+LION_RINGS = [(0.11, 34, 0.1, 0.045, 0.04, 0.03, 0.6, 0.3, -0.95, 4.09), (0.14, 38, 0.13, 0.05, 0.04, -0.01, 0.8, 0.45, -1.05, 4.19),
+              (0.17, 34, 0.15, 0.05, 0.03, -0.06, 1.0, 0.7, -0.85, 3.99)]
+mane('lion', 'strong,predator', lambda p: (hair_volume(p, 0.15, 0.04, -0.02, 40, 0.06, -0.9, 4.04, seed=2), mane_locks(p, LION_RINGS, seed=3)))
 mane('crest', 'fire,predator', lambda p: [prim('spine', 'cone', (0, 0.12 + 0.02 * math.sin(i), 0.12 - i * 0.07), (0.018, 0.09 - i * 0.008, 0.035), 'secondary_membrane', p, rot=(-0.4, 0, 0), seg=6) for i in range(7)])
-mane('shaggy', 'forest,strong', lambda p: [chain('lock', [(math.cos(a) * 0.12, 0.08 + math.sin(a) * 0.1, 0.0, 0.04), (math.cos(a) * 0.16, -0.08 + math.sin(a) * 0.06, 0.03, 0.03), (math.cos(a) * 0.15, -0.2, 0.05, 0.012)], 'secondary', p, levels=1)
-                                            for a in [j / 9 * math.pi for j in range(10)]])
-mane('ruff', 'sky,magic', lambda p: [flat('feather', [(0, 0), (math.cos(a) * 0.08 - 0.03, math.sin(a) * 0.08), (math.cos(a) * 0.22, math.sin(a) * 0.22), (math.cos(a) * 0.08 + 0.03, math.sin(a) * 0.08)], 'secondary', p, axis='xy', z=0.02 - 0.004 * j)
-                                       for j, a in enumerate([k / 14 * math.pi * 2 for k in range(14)]) if math.sin(a) > -0.7])
+mane('shaggy', 'forest,strong', lambda p: (hair_volume(p, 0.12, 0.05, 0.0, 26, 0.05, 0.1, 3.04, seed=4),
+                                             mane_locks(p, [(0.11, 28, 0.2, 0.04, 0.06, 0.02, 0.3, 1.0, 0.0, 3.14), (0.13, 26, 0.26, 0.038, 0.05, -0.04, 0.45, 1.2, -0.2, 3.34)], seed=5)))
+def ruff(p):   # three layers of feathers, longer outside, overlapping like a real ruff
+    for layer, (R, n, L, z) in enumerate([(0.06, 16, 0.16, 0.03), (0.08, 18, 0.2, 0.01), (0.1, 20, 0.25, -0.01)]):
+        for k in range(n):
+            a = (k + 0.5 * (layer % 2)) / n * math.pi * 2
+            if math.sin(a) < -0.75: continue
+            c, sn = math.cos(a), math.sin(a)
+            w = 0.04 + 0.012 * layer
+            out = []
+            for q in range(9):   # rounded feather outline: narrow quill end, wide rounded vane, soft tip
+                t = q / 8.0; ang = math.pi * t
+                along = R + L * (0.5 - 0.5 * math.cos(ang)) ** 0.8
+                wide = w * math.sin(ang) ** 0.7
+                out.append((c * along - sn * wide, sn * along + c * wide))
+            out += [(c * (R + L * (0.5 - 0.5 * math.cos(math.pi * (8 - q) / 8.0)) ** 0.8) + sn * w * math.sin(math.pi * (8 - q) / 8.0) ** 0.7,
+                     sn * (R + L * (0.5 - 0.5 * math.cos(math.pi * (8 - q) / 8.0)) ** 0.8) - c * w * math.sin(math.pi * (8 - q) / 8.0) ** 0.7) for q in range(1, 8)]
+            flat('feather', out, 'secondary' if layer != 1 else 'primary', p, axis='xy', z=z - 0.006 * (k % 3), thick=0.004)
+mane('ruff', 'sky,magic', ruff)
 
 # teeth at the mouth socket
 def fangs(pid, tags, build):
