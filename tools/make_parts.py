@@ -301,27 +301,297 @@ fish_body('carp', 'fish', 'water', 0.7, 0.95, 0.28)
 fish_body('octo', 'octopus', 'water,stealth', 0.55, 0.0, 0.3, octo=True)
 
 # ================================================================ HEADS
+# ---- sculpted heads (2026-12-30): one smooth skin from metaballs: cranium, brow ridges, cheekbones, eye sockets,
+# muzzle, lower jaw with a real mouth line, nose pad with nostrils; anatomy per animal in ANAT below
+MB_K = 0.564          # surface radius of a metaball ellipsoid = MB_K * radius * size (threshold 0.6, stiffness 2)
+
+def meta_mesh(name, elems, mat, parent, res=0.0065, faces=None, split=None, smooth=2):
+    """elems: (sign, (x,y,z), (rx,ry,rz)) in game coords; rx,ry,rz are the wanted surface radii."""
+    nm = uname(name).replace('.', '_')
+    mb = bpy.data.metaballs.new(nm); mb.resolution = res; mb.render_resolution = res; mb.threshold = 0.6
+    ob = bpy.data.objects.new(nm, mb); coll.objects.link(ob)
+    for (sg, c, r) in elems:
+        e = mb.elements.new(type='ELLIPSOID')
+        e.co = G(*c); e.radius = 1.0; e.stiffness = 2.0
+        e.size_x = max(1e-3, r[0]) / MB_K; e.size_y = max(1e-3, r[2]) / MB_K; e.size_z = max(1e-3, r[1]) / MB_K
+        e.use_negative = sg < 0
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg), depsgraph=dg)
+    bpy.data.objects.remove(ob); bpy.data.metaballs.remove(mb)
+    mo = bpy.data.objects.new(nm, me); coll.objects.link(mo)
+    if smooth:
+        sm = mo.modifiers.new('sm', 'SMOOTH'); sm.factor = 0.5; sm.iterations = smooth
+    if faces and len(me.polygons) > faces:
+        d = mo.modifiers.new('dec', 'DECIMATE'); d.ratio = faces / len(me.polygons)
+    bake(mo)
+    if split:
+        return split_mat(mo, mat, split, parent)
+    return finish(mo, mat, parent)
+
+def split_mat(ob, mat, test, parent):
+    """Faces whose centre passes test(x,y,z) (game coords) get 'secondary'; normals stay smooth across the seam."""
+    from mathutils.kdtree import KDTree
+    me = ob.data
+    kd = KDTree(len(me.vertices))
+    for v in me.vertices: kd.insert(v.co, v.index)
+    kd.balance()
+    vn = [v.normal.copy() for v in me.vertices]
+    sec = [test(f.center.x, f.center.z, -f.center.y) for f in me.polygons]
+    if not any(sec) or all(sec):
+        return finish(ob, mat, parent)
+    two = ob.copy(); two.data = me.copy(); coll.objects.link(two)
+    for o, keep in ((ob, False), (two, True)):
+        bm = bmesh.new(); bm.from_mesh(o.data); bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f, fl in zip(bm.faces, sec) if fl != keep], context='FACES')
+        bm.to_mesh(o.data); bm.free()
+        try:
+            o.data.normals_split_custom_set_from_vertices([vn[kd.find(v.co)[1]] for v in o.data.vertices])
+        except Exception:
+            pass
+    finish(ob, mat, parent); finish(two, 'secondary', parent)
+    return ob
+
+def lerp(a, b, t): return a + (b - a) * t
+
+def sections(secs, n=2):
+    """(y, z, w, h) sections -> ellipsoids with n in-betweens so the shape is a smooth tapering tube."""
+    out = []
+    for i in range(len(secs)):
+        a = secs[i]
+        if i == len(secs) - 1:
+            dz = (secs[i][1] - secs[i - 1][1]) if i else a[2]
+            out.append((a[0], a[1], a[2], a[3], max(a[2], abs(dz) * 0.75)))
+            break
+        b = secs[i + 1]
+        for k in range(n + 1):
+            t = k / (n + 1)
+            y, z, w, h = (lerp(a[j], b[j], t) for j in range(4))
+            out.append((y, z, w, h, max(min(w, h), abs(b[1] - a[1]) / (n + 1) * 1.2)))
+    return out
+
+def mirror(x, y, z, r, sg=1):
+    return [(sg, (s * x, y, z), r) for s in (-1, 1)]
+
+def anat_head(p, A, eye):
+    ex, ey, ez, er = eye
+    E = []
+    cy, cz, rx, ry, rz = A['cran']
+    E.append((1, (0, cy, cz), (rx, ry, rz)))                                     # cranium
+    E.append((1, (0, cy - ry * 0.2, cz - rz * 0.4), (rx * 0.78, ry * 0.75, rz * 0.55)))   # back of the skull
+    E.append((1, (0, A.get('neck_y', cy - ry * 0.75), cz - rz * 0.45), (rx * 0.7, ry * 0.6, rz * 0.5)))  # where the neck joins
+    if A.get('sagittal'):                                                         # crest along the top of the skull
+        E.append((1, (0, cy + ry * 0.75, cz - rz * 0.15), (rx * 0.25, ry * 0.3, rz * 0.8)))
+    for (y, z, w, h, d) in sections(A.get('muz') or []):
+        E.append((1, (0, y, z), (w, h, d)))
+    for (y, z, w, h, d) in sections(A.get('jaw') or []):
+        E.append((1, (0, y, z), (w, h, d)))
+    b = A.get('brow', 1.0)
+    if b:      # brow ridge over each eye, running into the forehead
+        bx, by, bz = A.get('brow_at', (0.72, 1.25, -0.7))
+        E += mirror(ex * bx, ey + er * by, ez + er * bz, (er * 2.4 * b, er * 0.9 * b, er * 2.0 * b))
+    ld = A.get('lid', 1.0)
+    if ld:     # upper lid covers the top of the eyeball: almond shaped eyes instead of marbles
+        E += mirror(ex * 1.0, ey + er * 0.62, ez + er * 0.05, (er * 1.2 * ld, er * 0.6 * ld, er * 1.25 * ld))
+    c = A.get('cheek', 1.0)
+    if c:
+        E += mirror(ex * A.get('cheek_x', 1.02), ey - er * 1.9, ez - er * 2.2, (er * 1.7 * c, er * 1.7 * c, er * 2.6 * c))
+    for f in A.get('add', []):
+        if f[0] == 'm': E += mirror(*f[1], f[2])
+        else: E.append((1, f[1], f[2]))
+    # carved: eye sockets, nostrils, the mouth line
+    so = A.get('socket', 1.25)
+    E += mirror(ex, ey, ez, (er * so, er * so, er * so), -1)
+    for f in A.get('cut', []):
+        if f[0] == 'm': E += mirror(*f[1], f[2], -1)
+        else: E.append((-1, f[1], f[2]))
+    m = A.get('mouth')
+    if m:      # (y at the corner, z corner, z front, half width[, y at the front]): thin slot between the jaws
+        y0, z0, z1, w = m[:4]; y1 = m[4] if len(m) > 4 else y0
+        n = max(2, int((z1 - z0) / 0.025))
+        for i in range(n + 1):
+            t = i / n
+            E.append((-1, (0, lerp(y0, y1, t), lerp(z0, z1, t)), (w, 0.0035, (z1 - z0) / n * 0.9)))
+    pale = A.get('pale')
+    split = None
+    if pale:
+        py, pz = pale
+        split = lambda x, y, z: y < py and z > pz
+    meta_mesh('skull', E, A.get('mat', 'primary'), p, faces=A.get('faces', 2600), split=split)
+    nz = A.get('nose')
+    if nz:   # nose pad with two nostrils
+        kind, ny, nzz, nw, nh = nz
+        if kind == 'pad':
+            NE = [(1, (0, ny, nzz), (nw, nh, nh * 0.8)), (1, (0, ny - nh * 0.5, nzz - nh * 0.3), (nw * 0.35, nh * 0.6, nh * 0.6))]
+            NE += mirror(nw * 0.45, ny - nh * 0.05, nzz + nh * 0.6, (nw * 0.22, nh * 0.28, nh * 0.5), -1)
+            meta_mesh('nose', NE, 'dark', p, res=0.003, faces=900, smooth=1)
+        elif kind == 'disc':   # pig
+            NE = [(1, (0, ny, nzz), (nw, nh, nh * 0.45))]
+            NE += mirror(nw * 0.38, ny, nzz + nh * 0.4, (nw * 0.18, nh * 0.32, nh * 0.35), -1)
+            meta_mesh('snout', NE, 'secondary', p, res=0.003, faces=900, smooth=1)
+    bk = A.get('beak')
+    if bk:   # upper bill (with hook) and lower bill, horn coloured
+        up, lo = bk
+        meta_mesh('beak', [(1, (0, y, z), (w, h, d)) for (y, z, w, h, d) in sections(up, 2)], 'horn', p, res=0.003, faces=1600, smooth=1)
+        if lo: meta_mesh('lowbeak', [(1, (0, y, z), (w, h, d)) for (y, z, w, h, d) in sections(lo, 2)], 'horn', p, res=0.003, faces=900, smooth=1)
+    for (x, y, z, ln, wd, tilt) in A.get('teeth', []):
+        for s in ((-1, 1) if x else (1,)):
+            prim('tooth', 'cone', (s * x, y - ln * 0.5 * math.cos(tilt), z + ln * 0.5 * math.sin(tilt)), (wd, ln * 0.5, wd), 'horn_ivory', p, rot=(math.pi - tilt, 0, 0), seg=6)
+
 def head(pid, species, tags, bodies, skull, snout, eye, ears_at, horns_at, jaw=None, extra=None):
     p = part('head', pid, tags, species, bodies)
     (sz, sr) = skull
-    pts = [(0, 0, 0, sr * 0.7), (0, sz[1], sz[2], sr)]
-    if snout:
-        for s in snout: pts.append(s)
-    chain('skull', pts, 'primary', p)
-    if jaw:
-        chain('jaw', jaw, 'secondary', p)
-    eyes(p, *eye)
-    sock(p, 'ears', ears_at)
-    sock(p, 'horns', horns_at)
+    A = auto_anat(skull, snout, jaw, eye, tags)
+    A.update(ANAT.get(pid, {}))
+    anat_head(p, A, A.get('eye', eye))
+    eyes(p, *A.get('eye', eye))
+    sock(p, 'ears', A.get('ears_at', ears_at))
+    sock(p, 'horns', A.get('horns_at', horns_at))
     if jaw: m = jaw[-1]; mouth = (0, m[1] + m[3] * 0.2, m[2] - m[3] * 0.8)
     elif snout: m = snout[-1]; mouth = (0, m[1] - m[3] * 0.7, m[2] - m[3] * 0.5)
     else: mouth = (0, sz[1] - sr * 0.55, sz[2] + sr * 0.7)
-    sock(p, 'mouth', mouth)
-    if extra: extra(p)
+    sock(p, 'mouth', A.get('mouth_at', mouth))
+    if 'extra' in A: extra = A['extra']
+    if extra and not (getattr(extra, '_nose', False) and A.get('nose')): extra(p)
     return p
 
+def auto_anat(skull, snout, jaw, eye, tags):
+    """Turns the old chain description into anatomy: used as is for fantasy heads, overridden per animal in ANAT."""
+    (sz, sr) = skull
+    A = {'cran': (sz[1], sz[2], sr * 0.95, sr * 0.88, sr * 1.05)}
+    if snout:
+        A['muz'] = [(q[1], q[2], q[3] * 0.95, q[3] * 0.82) for q in snout]
+        t = snout[-1]
+        A['cut'] = [('m', (t[3] * 0.35, t[1] + t[3] * 0.1, t[2] + t[3] * 0.75), (t[3] * 0.16, t[3] * 0.2, t[3] * 0.3))]
+    if jaw:
+        A['jaw'] = [(q[1], q[2], q[3] * 0.92, q[3] * 0.68) for q in jaw]
+        A['mouth'] = (lerp(jaw[0][1], snout[0][1], 0.5) if snout else jaw[0][1] + jaw[0][3] * 0.6, jaw[0][2], jaw[-1][2] + jaw[-1][3] + 0.02, max(q[3] for q in jaw) * 1.2)
+        if 'predator' in tags and snout:
+            t = snout[-1]
+            A['teeth'] = [(t[3] * 0.55, t[1] - t[3] * 0.55, t[2] - t[3] * 0.2, t[3] * 0.55, t[3] * 0.11, 0.15)]
+    return A
+
 def nose(at, r=0.025):
-    return lambda p: prim('nose', 'sphere', (at[0], at[1], at[2] - 0.035), (r, r * 0.8, r), 'dark', p, seg=10)  # sunk into the snout tip
+    f = lambda p: prim('nose', 'sphere', (at[0], at[1], at[2] - 0.035), (r, r * 0.8, r), 'dark', p, seg=10)  # sunk into the snout tip
+    f._nose = True
+    return f
+
+# anatomy per animal: cran (y, z, rx, ry, rz); muz / jaw sections (y, z, half width, half height) from the back to the tip;
+# mouth (y corner, z corner, z front, half width, y front); nose ('pad'|'disc', y, z, w, h); pale (y, z): chin and throat lighter
+ANAT = {
+    'canine': dict(cran=(0.07, 0.08, 0.105, 0.095, 0.115), brow=0.75, cheek=1.15, cheek_x=1.12,
+                   muz=[(0.065, 0.19, 0.078, 0.07), (0.05, 0.27, 0.062, 0.057), (0.044, 0.34, 0.05, 0.047), (0.042, 0.405, 0.042, 0.04)],
+                   jaw=[(-0.02, 0.13, 0.062, 0.05), (-0.026, 0.24, 0.046, 0.032), (-0.024, 0.35, 0.034, 0.024), (-0.02, 0.4, 0.028, 0.02)],
+                   mouth=(-0.012, 0.17, 0.43, 0.09, 0.006), nose=('pad', 0.058, 0.43, 0.03, 0.022), cut=[], pale=(-0.02, 0.08),
+                   teeth=[(0.028, 0.0, 0.385, 0.028, 0.0065, 0.1), (0.022, -0.004, 0.37, 0.018, 0.005, -3.0)]),
+    'vulpine': dict(cran=(0.06, 0.07, 0.09, 0.08, 0.09), brow=0.6, cheek=1.3, cheek_x=1.2,
+                    muz=[(0.05, 0.17, 0.062, 0.056), (0.036, 0.24, 0.047, 0.043), (0.026, 0.31, 0.034, 0.031), (0.021, 0.37, 0.025, 0.023)],
+                    jaw=[(-0.02, 0.12, 0.05, 0.04), (-0.022, 0.22, 0.034, 0.024), (-0.018, 0.33, 0.022, 0.016), (-0.012, 0.375, 0.016, 0.012)],
+                    mouth=(-0.01, 0.15, 0.4, 0.07, 0.0), nose=('pad', 0.032, 0.4, 0.02, 0.016), cut=[], pale=(-0.02, 0.06),
+                    teeth=[(0.018, -0.004, 0.37, 0.02, 0.005, 0.1)]),
+    'feline': dict(cran=(0.075, 0.07, 0.1, 0.1, 0.09), brow=0.55, cheek=1.3, cheek_x=1.15, lid=0.8,
+                   muz=[(0.045, 0.14, 0.065, 0.055), (0.035, 0.19, 0.05, 0.045)],
+                   jaw=[(-0.02, 0.1, 0.055, 0.045), (-0.03, 0.17, 0.035, 0.028), (-0.03, 0.2, 0.025, 0.02)],
+                   add=[('m', (0.028, 0.025, 0.2), (0.03, 0.026, 0.026))],          # whisker pads
+                   mouth=(-0.008, 0.13, 0.22, 0.07, -0.004), nose=('pad', 0.06, 0.222, 0.018, 0.014), cut=[], pale=(-0.008, 0.11),
+                   teeth=[(0.022, 0.0, 0.2, 0.022, 0.005, 0.05)]),
+    'leonine': dict(cran=(0.085, 0.07, 0.12, 0.11, 0.115), brow=0.8, cheek=1.3, cheek_x=1.2, lid=0.85,
+                    muz=[(0.06, 0.18, 0.08, 0.07), (0.048, 0.25, 0.066, 0.058), (0.044, 0.3, 0.055, 0.05)],
+                    jaw=[(-0.025, 0.12, 0.07, 0.055), (-0.035, 0.22, 0.05, 0.04), (-0.035, 0.29, 0.038, 0.03)],
+                    add=[('m', (0.035, 0.03, 0.3), (0.036, 0.032, 0.032))],
+                    mouth=(-0.01, 0.16, 0.32, 0.09, -0.004), nose=('pad', 0.085, 0.33, 0.026, 0.02), cut=[], pale=(-0.008, 0.15),
+                    teeth=[(0.03, 0.0, 0.3, 0.03, 0.007, 0.05)],
+                    extra=lambda p: [prim('ruff', 'sphere', (math.sin(a) * 0.15, 0.06 + math.cos(a) * 0.15, -0.01 - 0.02 * abs(a)), (0.09, 0.09, 0.08), 'secondary', p) for a in [-2.4 + 4.8 * i / 9 for i in range(10)]]),
+    'ursine': dict(cran=(0.075, 0.08, 0.15, 0.13, 0.14), brow=0.7, cheek=1.4, cheek_x=1.25, lid=0.7, sagittal=True,
+                   muz=[(0.05, 0.21, 0.09, 0.075), (0.04, 0.29, 0.072, 0.06), (0.04, 0.36, 0.06, 0.052)],
+                   jaw=[(-0.04, 0.16, 0.08, 0.06), (-0.04, 0.27, 0.06, 0.042), (-0.032, 0.35, 0.045, 0.032)],
+                   mouth=(-0.018, 0.2, 0.39, 0.1, -0.002), nose=('pad', 0.06, 0.4, 0.038, 0.028), cut=[], pale=(-0.024, 0.2),
+                   teeth=[(0.035, -0.002, 0.36, 0.028, 0.008, 0.1)]),
+    'cervine': dict(cran=(0.075, 0.05, 0.09, 0.085, 0.1), brow=0.5, cheek=1.1, lid=1.1,
+                    muz=[(0.055, 0.16, 0.07, 0.07), (0.03, 0.25, 0.055, 0.055), (0.0, 0.34, 0.042, 0.045), (-0.012, 0.41, 0.036, 0.04)],
+                    jaw=[(-0.035, 0.12, 0.05, 0.05), (-0.05, 0.24, 0.035, 0.032), (-0.055, 0.36, 0.028, 0.024), (-0.05, 0.41, 0.024, 0.02)],
+                    mouth=(-0.045, 0.3, 0.44, 0.05, -0.03),
+                    cut=[('m', (0.018, -0.004, 0.445), (0.008, 0.012, 0.012))],
+                    add=[('m', (0.02, 0.0, 0.43), (0.016, 0.02, 0.016))], pale=(-0.055, 0.2)),
+    'equine': dict(cran=(0.085, 0.04, 0.085, 0.075, 0.085), brow=0.55, cheek=0.0, lid=1.1,
+                   muz=[(0.07, 0.15, 0.075, 0.075), (0.035, 0.26, 0.06, 0.06), (0.0, 0.36, 0.05, 0.052), (-0.035, 0.45, 0.05, 0.05), (-0.055, 0.5, 0.048, 0.048)],
+                   jaw=[(-0.035, 0.07, 0.085, 0.085), (-0.065, 0.18, 0.06, 0.045), (-0.085, 0.32, 0.035, 0.03), (-0.095, 0.46, 0.035, 0.03)],
+                   add=[('m', (0.05, -0.04, 0.07), (0.04, 0.085, 0.085))],              # big flat cheek (jowl)
+                   mouth=(-0.09, 0.42, 0.53, 0.05, -0.088),
+                   cut=[('m', (0.028, -0.045, 0.535), (0.01, 0.016, 0.014))],
+                   add_nost=True, pale=(-0.095, 0.43)),
+    'porcine': dict(cran=(0.07, 0.07, 0.13, 0.115, 0.12), brow=0.6, cheek=1.4, cheek_x=1.2, lid=1.1,
+                    muz=[(0.04, 0.2, 0.085, 0.075), (0.02, 0.29, 0.068, 0.06), (0.005, 0.35, 0.06, 0.055)],
+                    jaw=[(-0.045, 0.15, 0.08, 0.07), (-0.05, 0.27, 0.05, 0.04), (-0.045, 0.33, 0.04, 0.03)],
+                    mouth=(-0.03, 0.17, 0.35, 0.09, -0.022), nose=('disc', 0.005, 0.405, 0.055, 0.045), cut=[],
+                    extra=lambda p: [prim('tusk', 'cone', (s * 0.055, -0.02, 0.3), (0.01, 0.04, 0.01), 'horn_ivory', p, rot=(-0.5, 0, -s * 0.3), seg=6) for s in (-1, 1)]),
+    'rodent': dict(cran=(0.06, 0.05, 0.09, 0.085, 0.095), brow=0.4, cheek=1.5, cheek_x=1.1, lid=1.0,
+                   muz=[(0.035, 0.14, 0.06, 0.055), (0.02, 0.21, 0.045, 0.042), (0.012, 0.26, 0.03, 0.028)],
+                   jaw=[(-0.02, 0.1, 0.05, 0.04), (-0.025, 0.2, 0.025, 0.02)],
+                   add=[('m', (0.022, 0.0, 0.25), (0.026, 0.024, 0.024))],
+                   mouth=(-0.012, 0.19, 0.27, 0.03, -0.012), nose=('pad', 0.026, 0.275, 0.014, 0.011), cut=[], pale=(-0.025, 0.1),
+                   teeth=[(0.0055, -0.016, 0.262, 0.018, 0.006, 0.0)]),
+    'anuran': dict(cran=(0.03, 0.07, 0.14, 0.07, 0.12), brow=0.0, cheek=0.0, lid=1.2, socket=0.9,
+                   muz=[(0.02, 0.16, 0.11, 0.055), (0.01, 0.22, 0.07, 0.04)],
+                   jaw=[(-0.03, 0.06, 0.13, 0.05), (-0.03, 0.18, 0.08, 0.035)],
+                   add=[('m', (0.09, 0.105, 0.12), (0.035, 0.035, 0.035))],             # eye bumps
+                   mouth=(-0.008, -0.02, 0.27, 0.15, -0.006), cut=[('m', (0.02, 0.035, 0.255), (0.006, 0.006, 0.008))],
+                   eye=(0.09, 0.12, 0.12, 0.026), pale=(-0.03, -0.1)),
+    'crocodilian': dict(cran=(0.035, 0.06, 0.1, 0.065, 0.1), brow=1.1, cheek=1.0, cheek_x=1.1, lid=1.0,
+                        muz=[(0.025, 0.2, 0.075, 0.04), (0.018, 0.34, 0.055, 0.03), (0.016, 0.5, 0.045, 0.026), (0.02, 0.6, 0.05, 0.03)],
+                        jaw=[(-0.035, 0.12, 0.085, 0.035), (-0.03, 0.3, 0.06, 0.025), (-0.028, 0.5, 0.045, 0.02), (-0.025, 0.6, 0.045, 0.02)],
+                        add=[('m', (0.018, 0.05, 0.62), (0.012, 0.012, 0.012)), ('m', (0.05, 0.075, 0.05), (0.018, 0.012, 0.03))],
+                        mouth=(-0.008, 0.04, 0.66, 0.1, -0.004), eye=(0.06, 0.1, 0.14, 0.017), cut=[('m', (0.014, 0.058, 0.625), (0.004, 0.005, 0.005))],
+                        pale=(-0.04, 0.0),
+                        extra=lambda p: [prim('tooth', 'cone', (s * (0.05 - i * 0.002), -0.008, 0.2 + i * 0.065), (0.0065, 0.016, 0.0065), 'horn_ivory', p, rot=(math.pi, 0, 0), seg=5) for s in (-1, 1) for i in range(7)]),
+    'saurian': dict(cran=(0.05, 0.09, 0.11, 0.085, 0.12), brow=1.3, cheek=1.2, cheek_x=1.15, lid=1.0, sagittal=True,
+                    muz=[(0.04, 0.22, 0.075, 0.06), (0.025, 0.33, 0.06, 0.045), (0.015, 0.44, 0.05, 0.038)],
+                    jaw=[(-0.035, 0.14, 0.075, 0.05), (-0.04, 0.3, 0.05, 0.03), (-0.04, 0.43, 0.035, 0.022)],
+                    add=[('m', (0.03, 0.052, 0.45), (0.016, 0.014, 0.018))],
+                    mouth=(-0.018, 0.12, 0.48, 0.1, -0.01), cut=[('m', (0.028, 0.058, 0.462), (0.005, 0.006, 0.006))],
+                    teeth=[(0.035, -0.006, 0.42, 0.025, 0.006, 0.0), (0.042, -0.008, 0.36, 0.02, 0.005, 0.0)], pale=(-0.04, 0.05),
+                    extra=lambda p: [prim('brow', 'cone', (s * 0.07, 0.13, 0.14), (0.02, 0.055, 0.02), 'horn', p, rot=(-1.25, 0, s * 0.3), seg=6) for s in (-1, 1)]),
+    'serpent': dict(cran=(0.03, 0.1, 0.11, 0.055, 0.1), brow=1.0, cheek=1.0, cheek_x=1.2, lid=0.9,
+                    muz=[(0.025, 0.2, 0.08, 0.04), (0.015, 0.28, 0.05, 0.03)],
+                    jaw=[(-0.025, 0.1, 0.1, 0.035), (-0.025, 0.24, 0.05, 0.022)],
+                    add=[('m', (0.09, 0.0, 0.03), (0.05, 0.04, 0.07))],        # wide venom-gland cheeks
+                    mouth=(-0.006, 0.04, 0.31, 0.12, -0.004), eye=(0.075, 0.06, 0.2, 0.016),
+                    cut=[('m', (0.022, 0.03, 0.3), (0.005, 0.005, 0.006))], pale=(-0.032, -0.1)),
+    'avian': dict(cran=(0.055, 0.05, 0.095, 0.095, 0.1), brow=0.5, cheek=0.0, lid=0.6, socket=1.1,
+                  beak=([(0.05, 0.12, 0.035, 0.033), (0.04, 0.18, 0.022, 0.022), (0.03, 0.23, 0.01, 0.01)], [(0.02, 0.12, 0.028, 0.016), (0.02, 0.2, 0.009, 0.008)]), extra=None),
+    'crested': dict(cran=(0.055, 0.05, 0.095, 0.095, 0.1), brow=0.5, cheek=0.0, lid=0.6, socket=1.1,
+                    beak=([(0.05, 0.12, 0.035, 0.033), (0.04, 0.18, 0.022, 0.022), (0.03, 0.23, 0.01, 0.01)], [(0.02, 0.12, 0.028, 0.016), (0.02, 0.2, 0.009, 0.008)]),
+                    extra=lambda p: panel('crest', [(0, 0.08, 0.08), (0, 0.28, 0.02), (0, 0.3, -0.08), (0, 0.22, -0.16), (0, 0.08, -0.04)], 'secondary', p, thick=0.01, side=True)),
+    'raptor': dict(cran=(0.065, 0.05, 0.11, 0.1, 0.11), brow=1.0, brow_at=(0.85, 0.9, 0.6), cheek=0.6, lid=0.3, socket=1.1,
+                   beak=([(0.075, 0.14, 0.045, 0.045), (0.065, 0.21, 0.032, 0.034), (0.045, 0.27, 0.02, 0.022), (0.01, 0.3, 0.011, 0.014), (-0.03, 0.295, 0.005, 0.008)],
+                         [(0.02, 0.14, 0.035, 0.018), (0.02, 0.23, 0.016, 0.01)]),
+                   add=[(0, (0, 0.09, 0.13), (0.04, 0.028, 0.03))], extra=None),   # cere
+    'griffin': dict(cran=(0.075, 0.05, 0.13, 0.12, 0.13), brow=1.0, brow_at=(0.85, 0.9, 0.6), cheek=0.7, lid=0.3, socket=1.1,
+                    beak=([(0.09, 0.17, 0.055, 0.055), (0.075, 0.25, 0.04, 0.042), (0.05, 0.32, 0.025, 0.028), (0.005, 0.355, 0.013, 0.016), (-0.045, 0.345, 0.006, 0.009)],
+                          [(0.02, 0.17, 0.042, 0.022), (0.02, 0.27, 0.02, 0.012)]),
+                    add=[(0, (0, 0.11, 0.155), (0.05, 0.032, 0.035))],
+                    extra=lambda p: ([prim('tuft', 'cone', (s * 0.07, 0.17, -0.03), (0.025, 0.08, 0.015), 'secondary', p, rot=(-0.9, 0, s * 0.35), seg=6) for s in (-1, 1)],
+                                     [prim('crest', 'cone', (0, 0.15 - 0.02 * i, -0.04 - 0.05 * i), (0.02, 0.07, 0.012), 'secondary', p, rot=(-1.1, 0, 0), seg=6) for i in range(3)])),
+    'strigine': dict(cran=(0.06, 0.02, 0.14, 0.13, 0.12), brow=0.9, cheek=0.0, lid=0.5, socket=1.15,
+                     add=[('m', (0.065, 0.075, 0.09), (0.07, 0.075, 0.035))],     # facial disc
+                     cut=[('m', (0.07, 0.08, 0.145), (0.05, 0.055, 0.02))],
+                     eye=(0.065, 0.085, 0.12, 0.024),
+                     beak=([(0.06, 0.13, 0.02, 0.022), (0.04, 0.16, 0.012, 0.016), (0.015, 0.17, 0.006, 0.008)], None), extra=None),
+    'duck': dict(cran=(0.06, 0.04, 0.09, 0.095, 0.1), brow=0.4, cheek=0.6, lid=0.6, socket=1.1,
+                 beak=([(0.04, 0.12, 0.035, 0.022), (0.03, 0.18, 0.042, 0.014), (0.024, 0.24, 0.042, 0.012), (0.022, 0.265, 0.03, 0.01)],
+                       [(0.012, 0.12, 0.03, 0.012), (0.01, 0.24, 0.036, 0.008)]), extra=None),
+    'shark': dict(cran=(0.0, 0.08, 0.1, 0.085, 0.13), brow=0.0, cheek=0.0, lid=0.0, socket=1.0,
+                  muz=[(0.0, 0.2, 0.085, 0.07), (0.0, 0.29, 0.055, 0.045), (0.0, 0.34, 0.03, 0.028)],
+                  mouth=(-0.05, 0.12, 0.27, 0.08, -0.04), eye=(0.075, 0.03, 0.19, 0.012), pale=(-0.05, -0.2)),
+    'simian': dict(cran=(0.13, 0.0, 0.12, 0.12, 0.12), brow=1.4, cheek=1.0, lid=0.9,
+                   muz=[(0.07, 0.08, 0.07, 0.05), (0.06, 0.12, 0.06, 0.045)],
+                   jaw=[(0.03, 0.06, 0.065, 0.04), (0.025, 0.1, 0.05, 0.03)],
+                   mouth=(0.045, 0.06, 0.15, 0.07, 0.045), nose=('pad', 0.1, 0.14, 0.02, 0.012), cut=[], pale=(0.08, 0.07)),
+    'goblin': dict(cran=(0.14, 0.0, 0.12, 0.12, 0.12), brow=1.3, cheek=1.2, lid=1.0,
+                   muz=[(0.08, 0.1, 0.05, 0.05), (0.06, 0.15, 0.035, 0.035), (0.045, 0.19, 0.025, 0.025)],
+                   jaw=[(0.03, 0.06, 0.08, 0.06), (0.01, 0.11, 0.05, 0.04)],
+                   mouth=(0.035, 0.04, 0.14, 0.08, 0.035), cut=[('m', (0.012, 0.04, 0.205), (0.006, 0.006, 0.008))]),
+}
+
 
 head('canine', 'wolf,fox,dog', 'forest,predator', 'quadruped', ((0, 0.06, 0.1), 0.12), [(0, 0.03, 0.27, 0.07), (0, 0.02, 0.4, 0.04)], (0.07, 0.09, 0.2, 0.018), (0, 0.15, 0.07), (0, 0.16, 0.13),
      jaw=[(0, -0.03, 0.16, 0.06), (0, -0.03, 0.34, 0.032)], extra=nose((0, 0.035, 0.43)))
@@ -1177,6 +1447,6 @@ for i, (nm, gen, rough, metal) in enumerate([('fur', tex_fur, 0.9, 0), ('scales'
 
 # ---------------------------------------------------------------- export
 parts = [o for o in bpy.data.objects if o.name.startswith('part__')]
-bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_apply=True, export_yup=True, use_selection=False)
+if not os.environ.get('PARTS_NOEXPORT'): bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_apply=True, export_yup=True, use_selection=False)
 tri = sum(len(o.data.polygons) for o in bpy.data.objects if o.type == 'MESH')
 print('PARTS_OK', len(parts), 'faces', tri, 'file', OUT, os.path.getsize(OUT))
