@@ -16,6 +16,12 @@ G.Motion = {
     st.hov = k(hover ? 1 : 0, st.hov, 4);
     st.lnd = k(landing > 0.2 ? 1 : 0, st.lnd, 5);
     const t = s.time || 0, A = st.air, hov = st.hov, lnd = st.lnd;
+    // зависание по типу крыльев: птицы — как ястреб (тело приподнято, мощные взмахи, хвост веером),
+    // перепончатые — как дракон (тяжёлые медленные удары, тело ходит вверх-вниз)
+    const wk = rig.wings[0] && rig.wings[0].userData.wb ? rig.wings[0].userData.wb.kind : 'bird';
+    const heavy = wk !== 'bird'; st.heavy = heavy;
+    const ws = G.wingState(rig);
+    const beat = ws && ws.fp != null ? Math.cos(ws.fp * Math.PI * 2) : Math.sin(t * 6);
     // ---------- лапы
     if (!st.legS) {
       st.legS = rig.legs.map(L => L.pivot.scale.y);
@@ -29,7 +35,8 @@ G.Motion = {
         const front = L.pivot.parent.position.z > st.zMid && rig.body !== 'biped';
         // быстрый полёт: лапы прижаты назад вдоль тела; зависание: свисают и покачиваются; посадка: тянутся вперёд
         const tuck = front ? 1.15 : 1.35;
-        const dangle = (front ? 0.3 : 0.18) + Math.sin(t * 2.2 + L.phase) * 0.07;
+        // зависание: передние подобраны к груди, задние под брюхом, чуть вздрагивают от взмаха
+        const dangle = (heavy ? (front ? 0.75 : 0.3) : (front ? 0.5 : -0.12)) + beat * 0.04;
         const reach = front ? -0.8 : -0.4;
         let tg = tuck * (1 - hov) + dangle * hov;
         tg = tg * (1 - lnd) + reach * lnd;
@@ -40,11 +47,9 @@ G.Motion = {
       for (const a of rig.arms) if (!st.wingLimb.has(a.pivot)) a.pivot.rotation.x = a.pivot.rotation.x * (1 - A) + (0.9 * (1 - lnd) - 0.5 * lnd) * A;
     } else if (st.legS) rig.legs.forEach((L, i) => { L.pivot.scale.y = st.legS[i]; });
     // ---------- тело: при зависании и посадке почти вертикально, покачивается в такт взмахам
-    const ws = G.wingState(rig);
-    const beat = ws && ws.fp != null ? Math.cos(ws.fp * Math.PI * 2) : Math.sin(t * 6);
     const g = rig.scaleG;
-    g.rotation.x += (-0.42 * hov - 0.55 * lnd) * A;
-    g.position.y += beat * 0.045 * (rig.height || 1) * hov * A;
+    g.rotation.x += ((heavy ? -0.3 : -0.4) * hov * (1 - lnd) - 0.55 * lnd) * A + beat * (heavy ? 0.03 : 0.015) * hov * A;
+    g.position.y += beat * (heavy ? 0.08 : 0.03) * (rig.height || 1) * hov * A;
     // ---------- хвост
     if (rig.body !== 'fish') this.tail(rig, s, dt, st);
   },
@@ -60,8 +65,9 @@ G.Motion = {
       let yaw = -turn * (fly ? 0.32 : 0.22);
       let pitch = 0;
       let wave = fly ? 0.07 : 0.06 + mv * 0.14 + play * 0.08 + (s.happy ? 0.1 : 0);
-      const wf = fly ? 2.2 : 1.6 + mv * 5 + play * 3;
-      if (fly) pitch += (s.hover ? 0.35 : -0.05) + G.clamp(-(s.vy || 0) * 0.02, -0.15, 0.15);
+      const wf = fly ? (s.hover && st.heavy ? 1.2 : 2.2) : 1.6 + mv * 5 + play * 3;
+      if (fly) pitch += (s.hover ? (st.heavy ? 0.2 : 0.1) : -0.05) + G.clamp(-(s.vy || 0) * 0.02, -0.15, 0.15);
+      if (fly && s.hover && st.heavy) wave = 0.1;
       else pitch += G.clamp((s.vy || 0) * -0.01, -0.2, 0.2);
       // пружина: хвост догоняет цель с запаздыванием и лёгким перехлёстом
       const kk = 38, cc = 7.5;
@@ -71,6 +77,10 @@ G.Motion = {
       // основание поворачивает шарнир (поверх стиля виляния), остальное — изгиб по длине
       tg.rotation.y = tg.rotation.y * (fly ? 0.25 : 0.55) + T.y * 0.4;
       tg.rotation.x += T.p * 0.5;
+      // птица в зависании раскрывает хвост веером
+      if (T.sx == null) T.sx = tg.scale.x;
+      T.fan = (T.fan || 0) + ((fly && s.hover && !st.heavy ? 1 : 0) - (T.fan || 0)) * Math.min(1, dt * 5);
+      tg.scale.x = T.sx * (1 + 0.3 * T.fan);
       if (T.ok && this.near(rig)) this.bend(T, T.y * 0.9, T.p * 0.6, wave, T.ph);
     });
   },

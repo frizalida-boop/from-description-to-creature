@@ -765,12 +765,16 @@ G.skinBoltWing = function (piv, id) {
 // Поза крыла (правое крыло): [x, y, z] для плеча, локтя, кисти и двух веток пальцев.
 // y > 0 — назад (складывание), z > 0 — вверх, x — поворот кромки (угол атаки).
 G.WING_FOLD = {
-  bird: { S: [0.08, 1.4, -0.25], E: [0, -2.55, 0], W: [0, 2.6, 0], A: [0, 0, 0], B: [0, -1.25, 0.06] }, // B: маховые предплечья ложатся вдоль спины
-  membrane: { S: [-0.6, 1.5, -0.2], E: [0, -2.4, 0], W: [0, 2.7, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
+  // подобраны по замерам со всех сторон: крыло прилегает к боку, не торчит над спиной и не уходит в тело
+  bird: { S: [0.16, 1.7, -0.1], E: [0.15, -2.85, 0], W: [0, 2.68, 0], A: [-0.3, 0, 0], B: [0, -1.81, 0.06] }, // кончики маховых перекрещиваются над хвостом
+  birdNpc: { S: [0.08, 1.4, -0.25], E: [0, -2.55, 0], W: [0, 2.6, 0], A: [0, 0, 0], B: [0, -1.25, 0.06] },
+  membrane: { S: [-0.3, 1.8, -0.61], E: [0.26, -2.81, 0], W: [0, 2.44, 0], A: [-0.22, 0.4, -0.11], B: [0, 0.12, 0] }, // локоть вверх, пальцы пучком вдоль бока
   membraneNpc: { S: [0.3, 1.3, -0.15], E: [0, -2.4, 0], W: [0, 2.3, 0], A: [0, 0.4, 0], B: [0, 0.12, 0] },
 };
+// Крылья, которые складываются не до конца (свободно, видна форма крыла).
+G.LOOSE_WINGS = new Set(['angel', 'peacock', 'tattered', 'ghost', 'moonwing', 'pterosaur']);
 G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
-  const bird = kind === 'bird', F = G.WING_FOLD[kind];
+  const bird = kind === 'bird' || kind === 'birdNpc', F = G.WING_FOLD[kind];
   const flying = s.fly, airborne = s.air || s.fly;
   const T = { S: [0, 0, 0], E: [0, 0, 0], W: [0, 0, 0], A: [0, 0, 0], B: [0, 0, 0] };
   const set = (k, x, y, z) => { T[k][0] = x; T[k][1] = y; T[k][2] = z; };
@@ -788,11 +792,11 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     // взмах: вниз — крыло прямое, кромка опущена; вверх — локоть и кисть сгибаются, перья/пальцы тянутся следом
     const takeoff = !!s.takeoff, climb = takeoff || (s.vy || 0) > 1;
     const hov = !!s.hover, flare = (s.landing || 0) > 0.5;
-    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? 1.3 : 1);
+    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? (bird ? 1.05 : 0.8) : 1);
     const prev = st.fp || 0;
     st.fp = (prev + dt * fq) % 1;
     if (st.fp < prev) st.beats = (st.beats || 0) + 1;
-    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : flare ? 1.35 : hov ? 1.25 : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
+    const u = st.fp, down = 0.45, amp = takeoff ? 1.4 : flare ? 1.35 : hov ? (bird ? 1.3 : 1.4) : climb ? 1.15 : s.sprint ? 1.05 : 0.9;
     const d = u < down ? u / down : 0, up = u >= down ? (u - down) / (1 - down) : 0;
     const ease = (k) => k * k * (3 - 2 * k);
     const ang = u < down ? 1 - 2 * ease(d) : -1 + 2 * ease(up);             // 1 вверху, −1 внизу
@@ -800,7 +804,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     const lagA = Math.sin((u - 0.12) * Math.PI * 2);                        // кончик отстаёт
     const hurt = s.wingHurt ? 0.6 : 1;
     // зависание: крыло гребёт вперёд-назад «восьмёркой»; посадка: тормозит, загребая вперёд
-    const fig = hov ? ang * (flare ? 0.38 : 0.28) : 0;
+    const fig = hov ? ang * (flare ? 0.38 : bird ? 0.3 : 0.16) : 0;
     set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend + fig, (ang * amp + 0.1) * hurt);
     set('E', 0, -(bird ? 0.75 : 0.55) * bend, -0.1 * bend);
     set('W', 0, (bird ? 0.95 : 0.6) * bend, -lagA * (bird ? 0.3 : 0.18));
@@ -858,7 +862,16 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
       restFold = true;
       set('S', F.S[0], F.S[1] - stretch * 1.1, F.S[2] + breathe + stretch * 0.9);
       set('E', F.E[0], F.E[1] + stretch * 2.2, F.E[2]); set('W', F.W[0], F.W[1] - stretch * 2.3, F.W[2]);
-      set('A', F.A[0], F.A[1] * (1 - stretch), 0); set('B', F.B[0], F.B[1] * (1 - stretch), 0);
+      set('A', F.A[0], F.A[1] * (1 - stretch), F.A[2] * (1 - stretch)); set('B', F.B[0], F.B[1] * (1 - stretch), F.B[2] * (1 - stretch));
+      const mv = s.move || 0, ph = Math.sin((s.phase || 0) + (sd > 0 ? 0 : Math.PI));
+      if (st.loose) {
+        // свободно сложены: видно форму крыла; на поворотах приоткрываются для равновесия
+        const bal = G.clamp(Math.abs(s.turn || 0) * 0.25 * mv, 0, 0.35);
+        T.S[2] += 0.2 + bal; T.S[1] -= 0.15 + bal * 0.6; T.E[1] += 0.45 + bal; T.W[1] -= 0.4 + bal;
+      } else if (!bird && mv > 0.15 && !s.wingWalk) {
+        // перепончатые чуть сдвигаются с каждым шагом и вдохом
+        T.S[2] += 0.05 * ph * mv + breathe; T.S[1] += 0.04 * ph * mv;
+      }
       // перепончатые на земле опираются на сложенные крылья, как летучие мыши
       if (!bird && s.wingWalk && (s.move || 0) > 0.15) {
         const ph = Math.sin((s.phase || 0) + (sd > 0 ? 0 : Math.PI));
@@ -938,7 +951,7 @@ G.wingFx = function (c) {
 G.animBoltWing = function (w, s, t, dt, body) {
   const sd = w.userData.side, st = w.userData.ws || (w.userData.ws = { fo: 1, fp: 0, bs: w.scale.x });
   if (w.userData.wb) {
-    s.wingWalk = body === 'quadruped';
+    s.wingWalk = body === 'quadruped'; st.loose = G.LOOSE_WINGS.has(w.userData.wid);
     const P = G.wingPose(st, s, t, dt, w.userData.wb.kind, sd, (w.userData.sizeK || 1) / (w.userData.wb.freq * w.userData.wb.freq));
     G.applyWingBones(w.userData.wb, P);
     w.userData.wb.A.scale.setScalar(s.wingHurt && w.userData.wb.kind === 'bird' ? 0.55 : 1);
@@ -1166,7 +1179,7 @@ G.animateSkinned = function (rig, s, dt) {  const B = rig.bones, a = s.axes || {
   }
   // ---------- птицы и крылатые: цикл взмаха (вниз быстро, вверх со складыванием кисти)
   if (B.wing_l_0 && body !== 'insect') {
-    const kind = /bat|dragon/.test(rig.npcId || '') ? 'membraneNpc' : 'bird';
+    const kind = /bat|dragon/.test(rig.npcId || '') ? 'membraneNpc' : 'birdNpc';
     const ws = st.wings || (st.wings = { l: { fp: 0.5 }, r: { fp: 0.5 } });
     s.wingWalk = rig.npcId === 'bat' || rig.npcId === 'dragon';
     const poseW = (b, v) => { if (!b) return; b.quaternion.copy(b.userData.rest); if (v[1]) b.quaternion.multiply(q.setFromAxisAngle(b.userData.ax.y, v[1])); if (v[2]) b.quaternion.multiply(q.setFromAxisAngle(b.userData.ax.z, v[2])); if (v[0]) b.quaternion.multiply(q.setFromAxisAngle(b.userData.ax.x, v[0])); };
