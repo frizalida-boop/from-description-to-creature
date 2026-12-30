@@ -102,7 +102,7 @@ G.Meta = {
   },
   save(game) {
     const m = game.meta; if (!m) return null;
-    return Object.assign({}, m, { marks: m.marks.map(k => ({ x: k.x, z: k.z, t: k.t })), injury: game.player && game.player.injury ? { type: game.player.injury.type, t: game.player.injury.t, max: game.player.injury.max } : null, day: game.world.day });
+    return Object.assign({}, m, { marks: m.marks.map(k => ({ x: k.x, z: k.z, t: k.t })), injury: game.player && game.player.injury ? { type: game.player.injury.type, t: game.player.injury.t, max: game.player.injury.max, side: game.player.injury.side, leg: game.player.injury.leg } : null, day: game.world.day });
   },
   load(game, d) {
     this.reset(game, d && d.diff);
@@ -203,7 +203,7 @@ G.Meta = {
   },
   injure(c, type) {
     if (c.injury && c.injury.type === type) { c.injury.t = c.injury.max; return; }
-    c.injury = { type, t: type === 'wing' ? 150 : 110, max: type === 'wing' ? 150 : 110 };
+    c.injury = { type, t: type === 'wing' ? 150 : 110, max: type === 'wing' ? 150 : 110, side: Math.random() < 0.5 ? -1 : 1, leg: Math.floor(Math.random() * 4) };
     if (type === 'wing' && c.buff.fly > 0) c.endFlight();
     if (c.isPlayer) c.game.ui.toast(type === 'wing' ? '🪶 Крыло повреждено! Летать нельзя, пока не заживёт. Отдыхай и ешь — так быстрее.' : '🦴 Ты повредил лапу и хромаешь: медленнее и без бега. Отдых, еда и логово помогают зажить.', 'bad', 5);
     else c.game.ui.toastNear(c, c.p.name + (type === 'wing' ? ' повредил крыло' : ' хромает'), 'info');
@@ -222,10 +222,8 @@ G.Meta = {
   // Хромота: тело проседает на больную лапу.
   limp(c) {
     if (!c.injury || c.injury.type !== 'leg' || c.moveAmount < 0.15 || c.dead) { if (c._limp) { c._limp = false; c.rig.group.rotation.z = 0; } return; }
-    c._limp = true;
-    const s = Math.sin(c.anim.phase * 2);
-    c.rig.group.position.y -= Math.max(0, s) * 0.07 * c.p.size * (c.gScale || 1);
-    c.rig.group.rotation.z = s * 0.06;
+    c._limp = true;   // сама походка (больная лапа поджата, кивок головой, крен) — в G.Motion.limp
+    if (c.rig.skinned || c.rig.drawn || !c.rig.fromParts) { const s = Math.sin(c.anim.phase * 2); c.rig.group.position.y -= Math.max(0, s) * 0.05 * c.p.size * (c.gScale || 1); c.rig.group.rotation.z = s * 0.04; }
   },
 
   // ---------- Навыки ----------

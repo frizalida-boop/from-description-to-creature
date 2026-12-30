@@ -160,12 +160,14 @@ G.Assets = {
 // Перекраска материалов модели под паспорт (цвета, текстура кожи, свечение).
 // Дыры в перепонке при травме: шум по координатам детали, управляется m.userData.tear.value.
 G.patchWingTear = function (m) {
-  const tear = m.userData.tear = { value: 0 }, prev = m.onBeforeCompile;
+  // дыры только на больном крыле: сторона считается по миру (центр тела и направление вправо задаются каждый кадр)
+  const tear = m.userData.tear = { value: 0 }, side = m.userData.tearSide = { value: 0 };
+  const C = m.userData.tearC = { value: new THREE.Vector3() }, R = m.userData.tearR = { value: new THREE.Vector3(1, 0, 0) }, prev = m.onBeforeCompile;
   m.onBeforeCompile = function (sh, r) {
     if (prev) prev.call(this, sh, r);
-    sh.uniforms.uTear = tear;
-    sh.vertexShader = 'varying vec3 vTearP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTearP = position;');
-    sh.fragmentShader = 'uniform float uTear;\nvarying vec3 vTearP;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if (uTear > 0.0) { vec3 q = floor(vTearP * 9.0); float h = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453); if (h < uTear * 0.4) discard; }');
+    Object.assign(sh.uniforms, { uTear: tear, uTearSide: side, uTearC: C, uTearR: R });
+    sh.vertexShader = 'varying vec3 vTearP; varying vec3 vTearW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTearP = position; vTearW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform float uTear; uniform float uTearSide; uniform vec3 uTearC; uniform vec3 uTearR;\nvarying vec3 vTearP; varying vec3 vTearW;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if (uTear > 0.0 && (uTearSide == 0.0 || sign(dot(vTearW - uTearC, uTearR)) == uTearSide)) { vec3 q = floor(vTearP * 9.0); float h = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453); if (h < uTear * 0.45) discard; }');
   };
   m.customProgramCacheKey = function () { return 'wingtear'; };
 };
@@ -805,7 +807,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     const ang = u < down ? 1 - 2 * ease(d) : -1 + 2 * ease(up);             // 1 вверху, −1 внизу
     const bend = u >= down ? Math.sin(up * Math.PI) : 0;                    // сгиб на подъёме
     const lagA = Math.sin((u - 0.12) * Math.PI * 2);                        // кончик отстаёт
-    const hurt = s.wingHurt ? 0.6 : 1;
+    const hurt = s.wingHurt === sd ? 0.35 : 1;   // больное крыло машет слабо
     // зависание: крыло гребёт вперёд-назад «восьмёркой»; посадка: тормозит, загребая вперёд
     const fig = hov ? ang * (flare ? 0.38 : bird ? 0.3 : 0.16) : 0;
     set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend + fig, (ang * amp + (hov && !flare ? 0.6 : 0.1)) * hurt);   // зависание: крылья подняты высоко над спиной
@@ -883,7 +885,15 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
       } else rate = 6;
     }
     // повреждённое крыло висит и не складывается до конца
-    if (s.wingHurt) { T.S[2] -= 0.35; T.S[1] *= 0.75; T.W[1] *= 0.7; T.S[0] += 0.3; }
+    if (s.wingHurt === sd) {
+      // больное крыло не складывается: висит приоткрытым, кончик почти волочится по земле,
+      // качается от шагов и иногда вздрагивает; здоровое сложено как обычно
+      const tw = Math.pow(Math.max(0, Math.sin(t * 0.7 + sd * 1.3)), 24);
+      const step = Math.sin((s.phase || 0) * 2) * Math.min(1, s.move || 0);
+      T.S[2] -= 0.75 - 0.3 * tw - 0.06 * step; T.S[1] *= 0.45; T.S[0] += 0.35;
+      T.E[1] *= 0.4; T.W[1] *= 0.35; T.E[2] = (T.E[2] || 0) - 0.15;
+      rate = Math.max(rate || 6, 8);
+    }
     st.bob = 0;
   }
   if (bird) { const folded = !s.fly && !s.air && T.E[1] < -1.5; if (!folded) T.B = T.E.slice(); }
@@ -934,8 +944,12 @@ G.wingDust = function (c, n) {
 };
 // Звуки взмахов (свои у перьев, перепонок и насекомых), свист в пике, пыль у земли.
 G.wingFx = function (c) {
-  const hurt = !!(c.injury && c.injury.type === 'wing');
-  if (c._wTear !== hurt) { c._wTear = hurt; (c.rig.mats || []).forEach(m => { if (m.userData && m.userData.tear) m.userData.tear.value = hurt ? 1 : 0; }); }
+  const hurt = !!(c.injury && c.injury.type === 'wing'), hs = hurt ? (c.injury.side || 1) : 0;
+  if (c._wTear !== hs) { c._wTear = hs; (c.rig.mats || []).forEach(m => { if (m.userData && m.userData.tear) { m.userData.tear.value = hurt ? 1 : 0; m.userData.tearSide.value = hs; } }); }
+  if (hurt) {   // где у модели «право»: по нему шейдер находит больное крыло
+    const g = c.rig.group;
+    (c.rig.mats || []).forEach(m => { if (m.userData && m.userData.tearC) { m.userData.tearC.value.copy(g.position); m.userData.tearR.value.set(1, 0, 0).applyQuaternion(g.quaternion); } });
+  }
   const ws = G.wingState(c.rig); if (!ws || !c.game) return;
   const pl = c.game.player, d = pl && pl !== c ? c.pos.distanceTo(pl.pos) : 0;
   const beats = ws.beats || 0;
@@ -957,7 +971,7 @@ G.animBoltWing = function (w, s, t, dt, body) {
     s.wingWalk = body === 'quadruped'; st.loose = G.LOOSE_WINGS.has(w.userData.wid);
     const P = G.wingPose(st, s, t, dt, w.userData.wb.kind, sd, (w.userData.sizeK || 1) / (w.userData.wb.freq * w.userData.wb.freq));
     G.applyWingBones(w.userData.wb, P);
-    w.userData.wb.A.scale.setScalar(s.wingHurt && w.userData.wb.kind === 'bird' ? 0.55 : 1);
+    w.userData.wb.A.scale.setScalar(s.wingHurt === sd && w.userData.wb.kind === 'bird' ? 0.55 : 1);
     w.rotation.set(0, 0, 0);
     return;
   }

@@ -47,6 +47,8 @@ G.Motion = {
       });
       for (const a of rig.arms) if (!st.wingLimb.has(a.pivot)) a.pivot.rotation.x = a.pivot.rotation.x * (1 - A) + (0.9 * (1 - lnd) - 0.5 * lnd) * A;
     } else if (st.legS) rig.legs.forEach((L, i) => { L.pivot.scale.y = st.legS[i]; });
+    // ---------- хромота: больная лапа почти не встаёт на землю
+    this.limp(rig, s, dt, st, A);
     // ---------- суставы ног: колено и голеностоп
     this.joints(rig, s, dt, st, A, hov, lnd);
     // ---------- тело: при зависании и посадке почти вертикально, покачивается в такт взмахам
@@ -55,6 +57,29 @@ G.Motion = {
     g.position.y += beat * (heavy ? 0.08 : 0.03) * (rig.height || 1) * hov * A;
     // ---------- хвост
     if (rig.body !== 'fish') this.tail(rig, s, dt, st);
+  },
+
+  // Хромота как у живых: больная лапа делает короткий осторожный шаг и почти не касается земли, в покое поджата;
+  // когда на неё всё же приходится вес — голова вскидывается (передняя лапа) или таз подскакивает (задняя),
+  // тело кренится на здоровую сторону.
+  limp(rig, s, dt, st, A) {
+    const legs = rig.legs.filter(L => !L.insect && !L.tentacle && !st.wingLimb.has(L.pivot));
+    const want = s.legHurt >= 0 && legs.length && !s.fly && !s.swim ? legs[s.legHurt % legs.length] : null;
+    st.limpK = (st.limpK || 0) + ((want ? 1 : 0) - (st.limpK || 0)) * (1 - Math.exp(-4 * dt));
+    if (want) st.limpL = want;
+    const L = st.limpL, K = st.limpK * (1 - A);
+    if (!L || K < 0.01) return;
+    const SM = G.STYLE_MOD[s.style] || {}, ph = (s.phase || 0) * (SM.freq || 1), mv = G.clamp(s.move || 0, 0, 1);
+    const front = rig.body !== 'biped' && L.pivot.parent.position.z > st.zMid, side = L.pivot.parent.position.x < 0 ? -1 : 1;
+    const c = Math.cos(ph + L.phase), load = Math.max(0, c) * mv;       // насколько больная лапа сейчас на земле
+    // короткий шаг и лапа вынесена чуть вперёд (бережёт её); стоя — приподнята
+    L.pivot.rotation.x = L.pivot.rotation.x * (1 - K * 0.6) + (front ? -0.25 : -0.1) * K * (1 - mv * 0.5);
+    st.limpLift = K * (0.55 + 0.45 * (1 - mv));
+    const h = rig.headG, b = rig.bodyG, H = rig.height || 1;
+    if (front) { h.rotation.x -= 0.35 * load * K; h.position.y += 0.03 * H * load * K; }
+    else { b.rotation.x += 0.06 * load * K; b.position.y += 0.02 * H * load * K; }
+    b.rotation.z += -side * (0.05 + 0.04 * load) * K;
+    b.position.y -= 0.012 * H * K * (1 - load);
   },
 
   tail(rig, s, dt, st) {
@@ -128,6 +153,7 @@ G.Motion = {
           const air = (fl * (1 - hov) + hv * hov) * (1 - lnd) + ld * lnd;
           ang = ang * (1 - A) + air * A;
         }
+        if (st.limpL === L && st.limpLift) ang += (j.d || 1) * (lower ? 0.9 : 0.45) * st.limpLift;   // больная лапа поджата
         j.a += (ang - j.a) * (1 - Math.exp(-14 * dt));
       });
       if (near) this.bendLeg(J);

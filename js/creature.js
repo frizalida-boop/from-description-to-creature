@@ -537,7 +537,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
     mood: this.status.fear > 0 || (W && W.state === 'flee') ? 'scared' : alert ? 'angry' : 'calm',
     spread: this.isPlayer && !this.wingsFolded, wingStretch: this.isPlayer && this.wingStretch,
-    wingHurt: this.injury && this.injury.type === 'wing', sprint: this.sprintWant && !this.exhausted && this.stam > 0,
+    wingHurt: this.injury && this.injury.type === 'wing' ? (this.injury.side || 1) : 0, legHurt: this.injury && this.injury.type === 'leg' ? (this.injury.leg || 0) : -1, sprint: this.sprintWant && !this.exhausted && this.stam > 0,
   }, dt);
   G.wingFx(this);
 
