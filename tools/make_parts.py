@@ -1016,6 +1016,26 @@ mleg('moonleg', 'night,stealth,agile,predator', 'quadruped',
      [(0, 0.06, 0, (0.14, 0.16)), (0, -0.14, 0.04, (0.13, 0.14)), (0, -0.36, 0.08, (0.08, 0.085)), (0, -0.48, 0.04, (0.065, 0.07)),
       (0, -0.66, -0.04, 0.05), (0, -0.84, -0.03, 0.045), (0, -0.95, 0.02, 0.05)], moonleg_x, foot=(0, -0.97, 0.03))
 
+# Animal legs like the NPCs': one part holds both shapes, the game shows "front" on front legs and "hind" on back legs.
+# Front: shoulder - elbow (points back) - wrist (points forward) - paw.  Hind: hip - stifle (forward) - hock (back) - paw.
+def animal_leg(pid, tags, hoof):
+    k = 0.8 if hoof else 1.0
+    def fr(p):
+        chain('leg', [(0, 0.06, 0, (0.13, 0.15)), (0, -0.14, -0.04, (0.12, 0.13)), (0, -0.36, -0.1, (0.085 * k + 0.01, 0.09)),
+                      (0, -0.56, -0.05, 0.06 * k), (0, -0.82, 0.0, 0.045 * k), (0, -0.93, 0.04, 0.045 * k), (0, -0.97, 0.03, 0.045)], 'primary', p)
+        prim('elbow', 'sphere', (0, -0.36, -0.13), (0.06, 0.07, 0.06), 'primary', p, seg=10)
+        sock(p, 'foot', (0, -0.98, 0.03))
+    def hi(p):
+        chain('leg', [(0, 0.06, 0, (0.15, 0.17)), (0, -0.16, 0.07, (0.14, 0.15)), (0, -0.36, 0.12, (0.09, 0.1)),
+                      (0, -0.5, 0.0, (0.07 * k, 0.075)), (0, -0.66, -0.12, 0.048 * k), (0, -0.84, -0.06, 0.042 * k), (0, -0.97, 0.03, 0.045)], 'primary', p)
+        prim('calf', 'sphere', (0, -0.46, -0.02), (0.06, 0.11, 0.065), 'primary', p, seg=10)
+        prim('heel', 'sphere', (0, -0.65, -0.15), (0.035, 0.04, 0.04), 'primary', p, seg=8)
+        sock(p, 'foot', (0, -0.98, 0.03))
+    leg(pid, tags, 'quadruped', fr)
+    leg(pid + '_h', 'hidden', 'quadruped', hi)   # задняя пара той же ноги, в конструкторе не показывается
+animal_leg('animalpaw', 'forest,agile,predator,strong', False)
+animal_leg('animalhoof', 'prey,magic,strong', True)
+
 def moonfoot(p):
     # wide gripping foot: three thick toes forward, one back, short dark claws
     prim('sole', 'sphere', (0, -0.012, 0.03), (0.085, 0.035, 0.08), 'primary', p, seg=12)

@@ -94,7 +94,7 @@ G.Motion = {
   // Суставы ног берутся из формы самой детали (как она построена в Blender): точка, где нога выгибается вперёд
   // (колено/скакательный сустав сверху), и где выгибается назад. dir +1 — сустав смотрит вперёд, −1 — назад.
   // Сгиб сустава на угол f поворачивает всё ниже него на dir·f (положительное — назад).
-  LEG_JOINTS: {"slender":[[-0.42,0.05,1],[-0.72,-0.06,-1]],"pillar":[[-0.45,0.02,1]],"hoof":[[-0.4,0.03,1],[-0.72,-0.04,-1]],"clawed":[[-0.4,0.08,1],[-0.85,0,-1]],"avian":[[-0.45,-0.06,-1]],"humanoid":[[-0.48,0.03,1]],"webbed":[[-0.45,0.05,1]],"talon":[[-0.35,-0.06,-1],[-0.7,0.06,1]],"shaggy":[[-0.45,0.03,1]],"spiked":[[-0.42,0.06,1]],"stilt":[[-0.5,-0.04,-1]],"clawfoot":[[-0.45,0.06,1],[-0.85,-0.04,-1]],"bigcat":[[-0.3,0.07,1],[-0.74,-0.06,-1]],"canid":[[-0.36,0.06,1],[-0.74,-0.06,-1]],"horse":[[-0.16,0.02,1],[-0.46,-0.01,-1]],"dragonleg":[[-0.4,0.09,1],[-0.78,-0.04,-1]],"frog":[[-0.34,0.2,1],[-0.9,-0.06,-1]],"raptorleg":[[-0.36,0.03,1],[-0.66,-0.04,-1]],"bear":[[-0.45,0.04,1],[-0.7,0,-1]],"moonleg":[[-0.36,0.08,1],[-0.66,-0.04,-1]]},
+  LEG_JOINTS: {"animalpaw_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalpaw_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animalhoof_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalhoof_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"slender":[[-0.42,0.05,1],[-0.72,-0.06,-1]],"pillar":[[-0.45,0.02,1]],"hoof":[[-0.4,0.03,1],[-0.72,-0.04,-1]],"clawed":[[-0.4,0.08,1],[-0.85,0,-1]],"avian":[[-0.45,-0.06,-1]],"humanoid":[[-0.48,0.03,1]],"webbed":[[-0.45,0.05,1]],"talon":[[-0.35,-0.06,-1],[-0.7,0.06,1]],"shaggy":[[-0.45,0.03,1]],"spiked":[[-0.42,0.06,1]],"stilt":[[-0.5,-0.04,-1]],"clawfoot":[[-0.45,0.06,1],[-0.85,-0.04,-1]],"bigcat":[[-0.3,0.07,1],[-0.74,-0.06,-1]],"canid":[[-0.36,0.06,1],[-0.74,-0.06,-1]],"horse":[[-0.16,0.02,1],[-0.46,-0.01,-1]],"dragonleg":[[-0.4,0.09,1],[-0.78,-0.04,-1]],"frog":[[-0.34,0.2,1],[-0.9,-0.06,-1]],"raptorleg":[[-0.36,0.03,1],[-0.66,-0.04,-1]],"bear":[[-0.45,0.04,1],[-0.7,0,-1]],"moonleg":[[-0.36,0.08,1],[-0.66,-0.04,-1]]},
   joints(rig, s, dt, st, A, hov, lnd) {
     if (!rig.legs.length || rig.body === 'fish' || rig.body === 'insect') return;
     if (!st.jl) st.jl = rig.legs.map(L => (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) ? null : this.prepLeg(rig, L));
@@ -110,7 +110,10 @@ G.Motion = {
       J.js.forEach((j, n) => {
         const lower = n === J.js.length - 1 && n > 0;
         let ang;
-        if (front) {
+        if (front && J.real) {
+          // звериная передняя: локоть чуть сгибается, запястье подгибает лапу назад
+          ang = j.d * ((lower ? 1.0 : 0.3) * lift + 0.4 * crouch + 0.4 * jump);
+        } else if (front) {
           // передняя: запястье подгибает лапу назад, локоть чуть помогает
           ang = lower ? 1.0 * lift + 0.35 * jump - 0.3 * crouch : 0.3 * lift + 0.35 * crouch + 0.2 * jump;
         } else {
@@ -143,7 +146,7 @@ G.Motion = {
       return { m, M }; });
     const len = top - bot; if (len < 1e-3) return J;
     // суставы детали в её пространстве → в пространство шарнира ноги (деталь лежит внутри с тем же масштабом)
-    const id = L.id, tbl = this.LEG_JOINTS[id] || [[-0.45, 0.03, 1], [-0.75, -0.03, -1]];
+    const id = L.id, real = L.front != null, tbl = (real && this.LEG_JOINTS[id + (L.front ? '_f' : '_h')]) || this.LEG_JOINTS[id] || [[-0.45, 0.03, 1], [-0.75, -0.03, -1]];
     const lgM = new THREE.Matrix4().multiplyMatrices(Pinv, (lg.children[0] || lg).matrixWorld);
     for (const [y, z, d] of tbl) { const p = new THREE.Vector3(0, y, z).applyMatrix4(lgM); J.js.push({ p, d, a: 0, u: G.clamp((top - p.y) / len, 0, 1) }); }
     const B = this.BUCKETS, uOf = (y) => G.clamp((top - y) / len, 0, 1);
@@ -162,7 +165,7 @@ G.Motion = {
       });
       J.meshes.push({ m, g, M: d.M, Mi: new THREE.Matrix4().copy(d.M).invert(), p0, n0, bk, ims, mats: Array.from({ length: B }, () => new THREE.Matrix4()) });
     }
-    J.ok = true; J.prev = '';
+    J.ok = true; J.prev = ''; J.real = real;
     return J;
   },
   bendLeg(J) {

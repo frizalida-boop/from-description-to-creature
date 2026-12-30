@@ -80,7 +80,7 @@ G.Assets = {
       this.mergePart(o);
       const part = { id: m[2], slot: m[1], obj: o, tags: split(ud.tags), species: split(ud.species), bodies: split(ud.bodies) };
       this.parts[m[1] + '.' + m[2]] = part;
-      (this.bySlot[m[1]] = this.bySlot[m[1]] || []).push(part);
+      if (!/_h$/.test(m[2])) (this.bySlot[m[1]] = this.bySlot[m[1]] || []).push(part);   // задние пары звериных ног выбираются сами
     });
     this.ready = Object.keys(this.bySlot).some(s => s.startsWith('body_'));
   },
@@ -379,9 +379,13 @@ G.buildModelFromParts = function (p) {
   }
   // ноги, руки, плавники
   const leg = get('leg', sel.leg), arm = get('arm', sel.arm), fin = get('fin', sel.fin);
-  Object.keys(bs).filter(k => /^leg_\d+$/.test(k)).sort().forEach((k) => {
+  // звериные ноги (как у NPC): у передних локоть и запястье, у задних колено и скакательный сустав — разные детали
+  const legKeys = Object.keys(bs).filter(k => /^leg_\d+$/.test(k)), lzs = legKeys.map(k => bs[k].position.z), lzMid = lzs.length ? (Math.max(...lzs) + Math.min(...lzs)) / 2 : 0;
+  const hindLeg = get('leg', sel.leg && sel.leg + '_h');
+  legKeys.sort().forEach((k) => {
     if (!leg) return;
-    const piv = at(body, bs[k]), lg = cloneOf(leg); piv.add(lg);
+    const isFront = p.body !== 'biped' && bs[k].position.z > lzMid;
+    const piv = at(body, bs[k]), lg = cloneOf(hindLeg && !isFront ? hindLeg : leg); piv.add(lg);
     // ступня: выбранная в конструкторе или своя для этого типа ног; у старых ног прячем их собственную
     const fid = sel.feet || G.LEG_FOOT[sel.leg], feet = fid && get('feet', fid), fs = feet && socks(lg).foot;
     if (fs) {
@@ -394,7 +398,7 @@ G.buildModelFromParts = function (p) {
     const n = +k.split('_')[1];
     if (p.body === 'insect') rig.legs.push({ pivot: piv, phase: ((n % 2) ^ (Math.floor(n / 2) % 2)) ? Math.PI : 0, insect: true });
     else if (p.body === 'fish') rig.legs.push({ pivot: piv, phase: n, tentacle: true });
-    else rig.legs.push({ pivot: piv, phase: [0, Math.PI, Math.PI, 0][n] || 0, id: sel.leg });
+    else rig.legs.push({ pivot: piv, phase: [0, Math.PI, Math.PI, 0][n] || 0, id: sel.leg, front: hindLeg ? isFront : undefined });
   });
   ['arm_0', 'arm_1'].forEach((k, i) => { if (arm && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(arm)); if (i) piv.scale.x = -1; rig.arms.push({ pivot: piv, phase: i ? 0 : Math.PI, side: i ? 1 : -1 }); } });
   ['fin_0', 'fin_1'].forEach((k, i) => { if (fin && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(fin)); if (i) piv.scale.x = -1; piv.userData.side = i ? 1 : -1; rig.fins.push(piv); } });
@@ -630,7 +634,7 @@ G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Лазать по скалам умеют существа с когтями-крючьями (и насекомые).
 G.canClimb = function (c) { if (c.canTreeClimb) return true; const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
 G.RUDDER_TAILS = { crescent: 1, spade: 1 };
-G.LEG_FOOT = { bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
+G.LEG_FOOT = { animalpaw: 'paws', animalhoof: 'hooves', bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
 G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };
 G.updateArmFlank = function (w) {
