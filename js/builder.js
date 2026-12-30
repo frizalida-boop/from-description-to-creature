@@ -41,6 +41,32 @@ G.Builder = {
   ],
   // место (вперёд/назад, вверх/вниз) и размер для частей
   PLACE: [['head', 'Голова'], ['tail', 'Хвост'], ['wings', 'Крылья'], ['horns', 'Рога'], ['ears', 'Уши'], ['mane', 'Грива'], ['fangs', 'Клыки'], ['back', 'На спине'], ['legs', 'Ноги']],
+  // Готовые мифические существа: одним выбором ставят тело, части, шкуру и цвета (дальше всё можно менять)
+  PRESETS: {
+    griffin: { name: 'Грифон', body: 'quadruped|feline', head: 'griffin', wings: 'eagle', leg: 'bigcat', feet: 'talons', tail: 'whip', ears: 'tufted', skin: 'feathers', c0: '#8a6338', c1: '#e8e0cc' },
+    dragon: { name: 'Дракон', body: 'quadruped|drake', head: 'horncrown', wings: 'drake', leg: 'dragonleg', tail: 'spade', horns: 'twin', back: 'spikes', ears: '', skin: 'scales', c0: '#9c2418', c1: '#e8b040' },
+    unicorn: { name: 'Единорог', body: 'quadruped|stag', head: 'equine', horns: 'unihorn', leg: 'horse', tail: 'plume', mane: 'shaggy', ears: 'pointed', wings: '', skin: 'fur', c0: '#f4f2f8', c1: '#c8a8f0' },
+    pegasus: { name: 'Пегас', body: 'quadruped|stag', head: 'equine', wings: 'angel', leg: 'horse', tail: 'plume', mane: 'shaggy', ears: 'pointed', horns: '', skin: 'fur', c0: '#f2f0ea', c1: '#e8c870' },
+    hippogriff: { name: 'Гиппогриф', body: 'quadruped|stag', head: 'griffin', wings: 'eagle', leg: 'horse', feet: 'hooves', tail: 'plume', ears: 'tufted', skin: 'feathers', c0: '#7a7f88', c1: '#e4e6ea' },
+    kirin: { name: 'Цилинь', body: 'quadruped|stag', head: 'kirin', horns: 'antlers', leg: 'horse', feet: 'hooves', tail: 'plume', mane: 'crest', back: 'plates', skin: 'scales', c0: '#d8a830', c1: '#3e9a6a' },
+    manticore: { name: 'Мантикора', body: 'quadruped|feline', head: 'leonine', mane: 'lion', wings: 'leather', leg: 'bigcat', feet: 'paws', tail: 'scorpion', skin: 'fur', c0: '#b8742e', c1: '#5a2a22' },
+    wyvern: { name: 'Виверна', body: 'quadruped|drake', head: 'wyvern', wings: 'wyvern', leg: 'dragonleg', tail: 'spade', back: 'spikes', ears: '', skin: 'scales', c0: '#3e5a32', c1: '#c8c070' },
+    basilisk: { name: 'Василиск', body: 'quadruped|crawler', head: 'basilisk', leg: 'clawed', tail: 'reptile', back: 'spikes', wings: '', ears: '', skin: 'scales', c0: '#2e4a28', c1: '#c8d040' },
+    phoenix: { name: 'Феникс', body: 'bird|raptor', head: 'crested', wings: 'phoenix', tail: 'feather', skin: 'feathers', c0: '#e8561a', c1: '#f8d040' },
+    plumewyrm: { name: 'Пернатый змей', body: 'quadruped|plumewyrm' },
+    moon_dark: { name: 'Лунный клинок, тёмный', body: 'quadruped|moonblade_dark' },
+    moon_pale: { name: 'Лунный клинок, светлый', body: 'quadruped|moonblade_pale' },
+  },
+  applyPreset(id) {
+    const P = this.PRESETS[id]; if (!P) return;
+    const set = (k, v) => { const s = document.getElementById(k); if (s && (s.tagName !== 'SELECT' || [...s.options].some(o => o.value === v))) s.value = v; };
+    const body = document.getElementById('b-body');
+    // сначала убираем лишнее от прошлого выбора (рога, гриву, шипы…), потом ставим своё
+    for (const [slot] of this.SLOTS) if (this.OPTIONAL[slot] && slot !== 'tail') set('b-' + slot, '');
+    set('b-body', P.body); body.dispatchEvent(new Event('change')); // своё тело ставит и свой комплект
+    for (const k in P) if (k !== 'name' && k !== 'body') set('b-' + k, P[k]);
+    this.changed();
+  },
   OPTIONAL: { feet: 1, tail: 1, wings: 1, horns: 1, ears: 1, arm: 1, fin: 1, mane: 1, fangs: 1, back: 1 },
 
   init(ui) {
@@ -51,6 +77,7 @@ G.Builder = {
     const box = document.getElementById('build-box');
     const bodies = Object.keys(A.bySlot).filter(s => s.startsWith('body_'));
     let h = '<div class="build-grid">';
+    h += '<label>Готовое существо<select id="b-preset"><option value="">— своё —</option>' + Object.keys(this.PRESETS).filter(k => A.bySlot['body_' + this.PRESETS[k].body.split('|')[0]] && A.bySlot['body_' + this.PRESETS[k].body.split('|')[0]].some(x => x.id === this.PRESETS[k].body.split('|')[1])).map(k => '<option value="' + k + '">' + this.PRESETS[k].name + '</option>').join('') + '</select></label>';
     h += '<label>Тело<select id="b-body">' + bodies.map(s => A.bySlot[s].map(x => '<option value="' + s.slice(5) + '|' + x.id + '">' + G.BODY_NAMES[s.slice(5)] + ' · ' + (G.PART_NAMES[x.id] || x.id) + '</option>').join('')).join('') + '</select></label>';
     for (const [slot, name] of this.SLOTS) h += '<label>' + name + '<select id="b-' + slot + '" data-slot="' + slot + '"></select></label>';
     h += '<label>Шкура<select id="b-skin">' + Object.keys(G.SKIN_NAMES).filter(k => A.skins[k]).map(k => '<option value="' + k + '">' + G.SKIN_NAMES[k] + '</option>').join('') + '</select></label>';
@@ -72,6 +99,7 @@ G.Builder = {
     box.innerHTML = h;
     const sel = document.getElementById('b-body');
     sel.value = 'quadruped|feline';
+    document.getElementById('b-preset').addEventListener('change', (ev) => this.applyPreset(ev.target.value));
     sel.addEventListener('change', () => {
       this.fillSlots();
       // пернатый змей сразу получает свой комплект: голову, хвост и перьевые крылья на лапах
@@ -81,7 +109,7 @@ G.Builder = {
       if (kit) kit.forEach(([id, v]) => { const s = document.getElementById(id); if (s && (s.tagName !== 'SELECT' || [...s.options].some(o => o.value === v))) s.value = v; });
       this.changed();
     });
-    box.querySelectorAll('select:not(#b-body), input').forEach(el => el.addEventListener('input', () => this.changed()));
+    box.querySelectorAll('select:not(#b-body):not(#b-preset), input').forEach(el => el.addEventListener('input', () => this.changed()));
     this.fillSlots();
     const pick = (id, v) => { const s = document.getElementById(id); if ([...s.options].some(o => o.value === v)) s.value = v; };
     pick('b-head', 'feline'); pick('b-leg', 'clawed'); pick('b-tail', 'plume'); pick('b-ears', 'pointed'); pick('b-skin', 'fur');
