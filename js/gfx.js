@@ -36,7 +36,7 @@ G.WorldGfx = {
     for (const m of mats) {
       const n = m.name || '';
       if (/^(stone|ruin|clay|basalt)$/.test(n)) this.rock(m);
-      else if (/^(leaves|needles|fruitleaves|berrybush|grass|reed|kelp|swampmoss|palmleaf|moss)$/.test(n)) this.foliage(m, n);
+      else if (/^(leaves|needles|fruitleaves|berrybush|grass|reed|kelp|swampmoss|palmleaf|moss|leafcard|needlecard|vine|vineleaf)$/.test(n)) this.foliage(m, n);
     }
     // камни: нормали на 60% к сглаженным, крупные грани остаются, мелкие "кубики" уходят
     W.chunks.forEach(ch => ch.group.children.forEach(m => { if (/^(stone|ruin|basalt)$/.test(m.material.name)) this.softNormals(m.geometry, 0.6); }));

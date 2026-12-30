@@ -88,6 +88,9 @@ G.Builder = {
     h += '<label>Морда<input id="b-snout" type="range" min="0.6" max="1.7" step="0.05" value="1" title="короче / длиннее"></label>';
     h += '<label>Челюсть<input id="b-jaw" type="range" min="0.6" max="1.8" step="0.05" value="1" title="меньше / больше"></label>';
     h += '<label>Глаза<input id="b-eyes" type="range" min="0.6" max="2" step="0.05" value="1" title="меньше / больше"></label>';
+    h += '<label>Зрачок<select id="b-pupil"><option value="auto">как у вида</option><option value="round">круглый</option><option value="slit">щель (как у кошки)</option><option value="goat">поперечный (как у козы)</option><option value="none">без зрачка</option></select></label>';
+    h += '<label class="cols">Цвет глаз<span><input id="b-eyec" type="color" value="#d89a2a"><label class="note"><input id="b-eyeauto" type="checkbox" checked> как у вида</label></span></label>';
+    h += '<label>Перья и мех<input id="b-coat" type="range" min="0" max="2" step="0.1" value="1" title="0 — гладкая кожа, дальше — длиннее"></label>';
     h += '</div><h4>Где части тела</h4><div class="build-place"><div class="pl-row note"><span></span><span>назад ↔ вперёд</span><span>вниз ↔ вверх</span><span>размер</span></div>';
     for (const [k, name] of this.PLACE) {
       h += '<div class="pl-row" data-k="' + k + '"><span>' + name + '</span>';
@@ -110,6 +113,8 @@ G.Builder = {
       this.changed();
     });
     box.querySelectorAll('select:not(#b-body):not(#b-preset), input').forEach(el => el.addEventListener('input', () => this.changed()));
+    document.getElementById('b-eyec').addEventListener('input', () => { document.getElementById('b-eyeauto').checked = false; });
+    document.getElementById('b-eyeauto').addEventListener('change', () => this.changed());
     this.fillSlots();
     const pick = (id, v) => { const s = document.getElementById(id); if ([...s.options].some(o => o.value === v)) s.value = v; };
     pick('b-head', 'feline'); pick('b-leg', 'clawed'); pick('b-tail', 'plume'); pick('b-ears', 'pointed'); pick('b-skin', 'fur');
@@ -135,7 +140,8 @@ G.Builder = {
     for (const [slot] of this.SLOTS) parts[slot] = v('b-' + slot) || null;
     const place = {};
     document.querySelectorAll('#build-box .pl-row').forEach(r => { const o = {}; r.querySelectorAll('input').forEach(i => { o[i.dataset.a] = +i.value; }); place[r.dataset.k] = o; });
-    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size'), move: v('b-move'), face: { snout: +v('b-snout'), jaw: +v('b-jaw'), eyes: +v('b-eyes') } };
+    return { body, parts, place, skin: v('b-skin'), pattern: v('b-pattern'), cols: [v('b-c0'), v('b-c1'), v('b-c2')], size: +v('b-size'), move: v('b-move'), face: { snout: +v('b-snout'), jaw: +v('b-jaw'), eyes: +v('b-eyes') },
+      eye: { pupil: v('b-pupil'), color: document.getElementById('b-eyeauto').checked ? null : v('b-eyec') }, coat: +v('b-coat') };
   },
   // Переносит выбор конструктора в паспорт (характер, статы и способности — из описания).
   apply(base) {
@@ -153,6 +159,8 @@ G.Builder = {
     });
     p.custom = s.place;
     p.face = s.face;
+    p.eye = { pupil: s.eye.pupil, color: s.eye.color ? hex(s.eye.color) : null };
+    p.coat = { len: s.coat };
     p.skin = s.skin;
     p.colors = Object.assign({}, p.colors, { primary: hex(s.cols[0]), secondary: hex(s.cols[1]) });
     p.colorNames = [];

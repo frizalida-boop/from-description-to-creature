@@ -405,6 +405,8 @@ GP.interact = function () {
     return;
   }
   w.faceTo(pl.pos, 1);
+  if (w.wild.isFriend && pl.crouch && G.WildLife) { G.WildLife.toggleStay(this, w); return; }
+  if (w.wild.life && w.wild.life.kind === 'tag' && G.WildLife) { G.WildLife.caught(w); return; }
   if (w.wild.isFriend) { this.fx.hearts(w); this.ui.toast(w.p.name + ' рад тебе', 'good', 1.2); if (this.food > 0 && w.hp < w.maxHp()) { this.food--; w.heal(w.maxHp() * 0.5); G.Audio.play('eat'); } return; }
   if (this.food > 0) {
     this.food--;
@@ -417,7 +419,10 @@ GP.interact = function () {
   } else if (w.wild.petCd <= 0) {
     w.wild.petCd = 2.5;
     this.addFriendship(w, 6, 'pet');
-    this.ui.toast('Нет ягод. Собери их с кустов, чтобы угостить.', 'warn', 2);
+    // погладили: зверь отвечает по-своему — прыжок, встряхивание или обнюхивает
+    const a = w.p.axes, re = a.playfulness > 0.3 ? 'hop' : a.sociability > 0.2 ? 'sniff' : 'shake';
+    w.idleAct = { type: re, t: 0, dur: { hop: 0.7, sniff: 1.6, shake: 0.9 }[re] };
+    this.ui.toast('Ты погладил ' + w.p.name + '. Дружба: ' + Math.min(100, Math.round(w.wild.friend)) + '%. Ягоды с кустов подружат быстрее', 'good', 2);
   }
 };
 
@@ -648,7 +653,7 @@ GP.loop = function (t) {
   if (this.state === 'play' && this.scene) this.step(dt);
   if (this.scene && G.Net) G.Net.tick(dt);
   else if (this.state === 'photo' && this.scene) { G.Meta.photoFrame(this, dt); this.fx.update(0, this.camera); }
-  if (this.scene && (this.state === 'play' || this.state === 'pause' || this.state === 'card' || this.state === 'settings-game' || this.state === 'journal' || this.state === 'online' || this.state === 'photo')) this.renderer.render(this.scene, this.camera);
+  if (this.scene && (this.state === 'play' || this.state === 'pause' || this.state === 'card' || this.state === 'settings-game' || this.state === 'journal' || this.state === 'online' || this.state === 'photo')) { if (G.Realism) G.Realism.update(this.camera); this.renderer.render(this.scene, this.camera); }
   G.Input.endFrame();
 };
 

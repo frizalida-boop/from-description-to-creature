@@ -528,7 +528,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
     style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
     air: !this.onGround && !this.diving, glide: flying && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
-    act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0,
+    act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0 || !!this.resting,
     happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
     mood: this.status.fear > 0 || (W && W.state === 'flee') ? 'scared' : alert ? 'angry' : 'calm',
@@ -590,7 +590,7 @@ C.updateWild = function (dt) {
     dir = { x: dx / d, z: dz / d }; return true;
   };
   const away = (tx, tz) => { const dx = this.pos.x - tx, dz = this.pos.z - tz, d = Math.hypot(dx, dz) || 1; dir = { x: dx / d, z: dz / d }; };
-  this.crouch = false;
+  this.crouch = false; this.resting = false;
   switch (w.state) {
     case 'wander':
       if (!w.wanderTo || G.dist2(this.pos.x, this.pos.z, w.wanderTo.x, w.wanderTo.z) < 1.5) {
@@ -684,6 +684,11 @@ C.updateWild = function (dt) {
       break;
     }
     case 'sleep': break;
+    case 'life': {
+      const m = G.WildLife.move(this, dt, towards, away);
+      if (m) { mul = m.mul; if (m.stop) dir = { x: 0, z: 0 }; } else w.state = 'wander';
+      break;
+    }
   }
   // бег: убегающие и догоняющие тратят выносливость
   this.sprintWant = (w.state === 'flee' || w.state === 'hunt' || (w.state === 'attack' && w.target && G.dist2(this.pos.x, this.pos.z, w.target.pos.x, w.target.pos.z) > 4) || (w.state === 'follow' && dP > 10)) && this.stam > this.maxSt() * 0.15;
@@ -746,6 +751,7 @@ C.decide = function (dP) {
     } else if (w.state === 'attack' && (!w.target || w.target.dead || !w.target.wild || (!w.target.wild.hostile && !(w.role === 'hunter' && w.target.pos.distanceTo(this.pos) < 30)))) w.state = 'follow';
     if (w.state === 'forage' || w.state === 'eat') { if (dP > 30) w.state = 'follow'; return; }
     if (w.state !== 'attack' && G.Survival.npcThink(this)) return;
+    if (w.stay && w.state !== 'attack') { w.home = { x: w.stay.x, z: w.stay.z }; w.state = 'wander'; return; }
     if (w.state !== 'attack') w.state = 'follow';
     // друг иногда приносит угощение
     w.giftT = (w.giftT == null ? 60 + w.r() * 60 : w.giftT) - 0.3;
@@ -792,6 +798,8 @@ C.decide = function (dP) {
   if (w.state === 'attack' && w.target && w.target !== pl && !w.target.dead) { if (w.target.pos.distanceTo(this.pos) > 18 || w.r() < 0.01) { w.state = 'wander'; w.target = null; } return; } // драка с другим диким
   if (w.state === 'forage' || w.state === 'eat') { if (!visible || w.hostile || dP > 8) return; }
   if (G.Survival.npcThink(this)) return;
+  // своя жизнь: сон, отдых, прогулки, игры, груминг, перекличка
+  if (G.WildLife && G.WildLife.think(this, visible, dP)) return;
   // территория: задиры прогоняют чужаков от своего дома
   if (w.state === 'wander' && a.aggression > 0.45 && w.r() < 0.04) {
     const rival = game.wilds.find(o => o !== this && !o.dead && !o.wild.isFriend && o.p.size > this.p.size * 0.6 && o.p.size < this.p.size * 1.5 && (o.p.species === this.p.species || (o.p.diet === this.p.diet && this.p.diet === 'carnivore')) && G.dist2(o.pos.x, o.pos.z, w.home.x, w.home.z) < 12 && o.pos.distanceTo(this.pos) < 10);

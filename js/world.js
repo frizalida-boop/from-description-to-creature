@@ -245,7 +245,51 @@ G.PropLib.prototype.fixMat = function (m) {
   if (n === 'cap') return new THREE.MeshBasicMaterial({ color: 0xffffff, map: m.map || null, name: 'cap' });
   if (n === 'crystal') { m.emissiveIntensity = 1.3; m.transparent = true; m.opacity = 0.85; }
   if (n === 'reed' || n === 'leaves' || n === 'berrybush') m.side = THREE.DoubleSide;
+  // карточки листвы, хвои и лиан: рисунок с прозрачностью делаем здесь
+  if (n === 'leafcard' || n === 'needlecard' || n === 'vineleaf') {
+    m.map = G.foliageCard(n); m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide;
+    m.color.multiplyScalar(n === 'needlecard' ? 1.05 : 1.0); m.roughness = 0.9; m.metalness = 0;
+  }
   return m;
+};
+// Рисунки для карточек: веточка с листьями, еловая лапа, лист лианы (основание внизу картинки)
+G.foliageCard = function (kind) {
+  const C = G._fcards || (G._fcards = {});
+  if (C[kind]) return C[kind];
+  const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const x = cv.getContext('2d');
+  let seed = kind.length * 977; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tone = (k) => { const v = Math.round(120 + k * 95); const y = Math.round(r() * 24); return 'rgb(' + Math.min(255, v + y) + ',' + Math.min(255, v + y * 0.6) + ',' + Math.max(0, v - 30) + ')'; };
+  const leaf = (cx, cy, len, wid, ang, k) => {
+    x.save(); x.translate(cx, cy); x.rotate(ang);
+    x.fillStyle = tone(k); x.beginPath(); x.moveTo(0, 0);
+    x.bezierCurveTo(wid, -len * 0.25, wid * 0.8, -len * 0.75, 0, -len);
+    x.bezierCurveTo(-wid * 0.8, -len * 0.75, -wid, -len * 0.25, 0, 0); x.fill();
+    x.strokeStyle = 'rgba(40,50,20,0.55)'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -len * 0.92); x.stroke();
+    x.restore();
+  };
+  if (kind === 'leafcard') {
+    x.strokeStyle = 'rgb(120,95,70)'; x.lineWidth = 4; x.beginPath(); x.moveTo(S / 2, S); x.quadraticCurveTo(S * 0.45, S * 0.5, S * 0.5, S * 0.12); x.stroke();
+    for (let i = 0; i < 46; i++) {
+      const t = r(), cy = S * (0.95 - t * 0.85), sp = (1 - t * 0.5) * S * 0.42;
+      const cx = S / 2 + (r() - 0.5) * 2 * sp * (0.3 + t * 0.7);
+      leaf(cx, cy, 34 + r() * 26, 13 + r() * 8, (cx - S / 2) / S * 2.2 + (r() - 0.5) * 0.9, r());
+    }
+  } else if (kind === 'needlecard') {
+    x.strokeStyle = 'rgb(140,105,80)'; x.lineWidth = 5; x.beginPath(); x.moveTo(S / 2, S); x.lineTo(S / 2, S * 0.04); x.stroke();
+    for (let i = 0; i < 260; i++) {
+      const t = r(), y = S * (1 - t * 0.94), w = S * 0.46 * (1 - t * 0.7) * (0.6 + r() * 0.4), sd = r() < 0.5 ? -1 : 1;
+      x.strokeStyle = tone(r() * 0.8 + 0.2); x.lineWidth = 1.6 + r();
+      x.beginPath(); x.moveTo(S / 2, y); x.lineTo(S / 2 + sd * w, y - w * (0.55 + r() * 0.4)); x.stroke();
+    }
+  } else {
+    x.fillStyle = tone(0.7); x.beginPath(); x.moveTo(S / 2, S * 0.97);
+    x.bezierCurveTo(S * 0.05, S * 0.75, S * 0.1, S * 0.12, S / 2, S * 0.3);
+    x.bezierCurveTo(S * 0.9, S * 0.12, S * 0.95, S * 0.75, S / 2, S * 0.97); x.fill();
+    x.strokeStyle = 'rgba(40,50,20,0.5)'; x.lineWidth = 2; x.beginPath(); x.moveTo(S / 2, S * 0.97); x.lineTo(S / 2, S * 0.33); x.stroke();
+  }
+  const tx = new THREE.CanvasTexture(cv); tx.encoding = THREE.sRGBEncoding; tx.flipY = false; tx.anisotropy = 4;
+  return (C[kind] = tx);
 };
 G.PropLib.prototype.has = function (n) { return !!this.props[n]; };
 
@@ -573,14 +617,14 @@ G.World = function (scene, quality) {
   }
   // Деревья и всё остальное по зонам: [prop, плотность на 1000 м², масштаб]
   const flora = {
-    forest: [['pine_0', 13, 0.75, 1.6], ['pine_1', 9, 0.75, 1.5], ['pine_2', 9, 0.75, 1.6], ['oak_0', 3.5, 0.8, 1.5], ['oak_1', 2.8, 0.8, 1.5], ['log', 1.2, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
-    lake: [['oak_0', 3.5, 0.8, 1.4], ['oak_1', 3, 0.8, 1.4], ['pine_2', 3, 0.8, 1.4], ['log', 0.6, 0.8, 1.2], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
+    forest: [['pine_0', 13, 0.75, 1.6], ['pine_1', 9, 0.75, 1.5], ['pine_2', 9, 0.75, 1.6], ['oak_0', 3.5, 0.8, 1.5], ['oak_1', 2.8, 0.8, 1.5], ['oak_2', 1.6, 0.85, 1.4], ['mossy_log_0', 0.9, 0.8, 1.3], ['mossy_log_1', 0.9, 0.8, 1.3], ['rock_0', 1.2, 0.5, 1.4], ['rock_1', 1.2, 0.5, 1.4], ['fern', 14, 0.7, 1.4], ['crystal_0', 0.05, 0.6, 1]],
+    lake: [['oak_0', 3.5, 0.8, 1.4], ['oak_1', 3, 0.8, 1.4], ['oak_2', 1.4, 0.85, 1.3], ['pine_2', 3, 0.8, 1.4], ['mossy_log_0', 0.6, 0.8, 1.2], ['rock_2', 2, 0.5, 1.6], ['rock_3', 1.5, 0.5, 1.4], ['fern', 6, 0.7, 1.3]],
     mountains: [['pine_snow', 8, 0.7, 1.5], ['pine_2', 4, 0.7, 1.3], ['log', 0.4, 0.8, 1.2], ['cliff_0', 0.45, 0.7, 1.4], ['cliff_1', 0.45, 0.7, 1.4], ['rock_0', 3, 0.6, 1.8], ['rock_2', 3, 0.6, 1.8], ['crystal_0', 0.6, 0.6, 1.4], ['crystal_1', 0.4, 0.6, 1.3]],
-    mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['log', 0.6, 0.8, 1.2], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
+    mushroom: [['deadtree_0', 1.5, 0.8, 1.3], ['deadtree_1', 1.5, 0.8, 1.3], ['mossy_log_0', 0.8, 0.8, 1.2], ['mossy_log_1', 0.8, 0.8, 1.2], ['fern', 10, 0.7, 1.5], ['rock_1', 1, 0.5, 1.2], ['rock_3', 1, 0.5, 1.2], ['pine_2', 1, 0.8, 1.1]],
     meadow: [['grass_0', 30, 0.8, 1.3], ['grass_1', 22, 0.8, 1.2], ['oak_0', 0.8, 0.8, 1.3], ['oak_1', 0.6, 0.8, 1.2], ['rock_1', 0.6, 0.5, 1.2], ['rock_3', 0.5, 0.5, 1.1], ['fern', 3, 0.6, 1.1]],
     ocean: [['rock_2', 1.2, 0.6, 1.5], ['rock_3', 1, 0.5, 1.4], ['oak_1', 0.4, 0.8, 1.2], ['fern', 3, 0.6, 1.1]],
     desert: [['cactus_0', 1.6, 0.8, 1.4], ['cactus_1', 1.4, 0.8, 1.3], ['rock_0', 0.8, 0.5, 1.4], ['rock_2', 0.6, 0.6, 1.5], ['cliff_0', 0.18, 1, 1.8], ['cliff_1', 0.18, 1, 1.8], ['deadtree_1', 0.25, 0.7, 1.1], ['palm', 0.15, 0.9, 1.2]],
-    swamp: [['swamp_tree', 4.5, 0.8, 1.6], ['log', 1, 0.8, 1.3], ['deadtree_0', 1.6, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['reeds', 9, 0.8, 1.5], ['rock_3', 0.5, 0.5, 1.2], ['mushroom_1', 1.2, 0.8, 1.4]],
+    swamp: [['swamp_tree', 4.5, 0.8, 1.6], ['oak_2', 1.2, 0.8, 1.3], ['mossy_log_1', 1.2, 0.8, 1.3], ['deadtree_0', 1.6, 0.8, 1.3], ['fern', 10, 0.7, 1.5], ['reeds', 9, 0.8, 1.5], ['rock_3', 0.5, 0.5, 1.2], ['mushroom_1', 1.2, 0.8, 1.4]],
     volcano: [['lava_rock', 2.6, 0.7, 1.7], ['rock_0', 1.8, 0.6, 1.8], ['rock_2', 1.2, 0.6, 1.6], ['cliff_0', 0.3, 0.8, 1.5], ['cliff_1', 0.3, 0.8, 1.5], ['deadtree_1', 0.6, 0.7, 1.1]],
     tundra: [['pine_snow', 3.2, 0.8, 1.3], ['ice_spike', 1.2, 0.7, 1.6], ['rock_2', 1.6, 0.6, 1.6], ['rock_0', 1, 0.5, 1.4], ['cliff_1', 0.15, 0.8, 1.3]],
     ruins: [['column', 0.6, 0.9, 1.2], ['column_broken', 1.2, 0.8, 1.3], ['column_fallen', 0.8, 0.8, 1.2], ['wall', 0.6, 0.9, 1.3], ['arch', 0.15, 1, 1.2], ['deadtree_0', 1, 0.8, 1.2], ['oak_0', 1, 0.8, 1.1], ['rock_1', 1.5, 0.5, 1.3], ['fern', 4, 0.6, 1.2]],
@@ -600,7 +644,7 @@ G.World = function (scene, quality) {
         if (this.landmarks.some(l => Math.hypot(l.x - p.x, l.z - p.z) < (l.cave ? 13 : 9))) continue;
         if (G.SPRINGS.some(S => Math.hypot(S.x - p.x, S.z - p.z) < S.r + 3)) continue;
         // деревья растут рощами: густая чаща сменяется полянами
-        if (/pine|oak|swamp_tree|deadtree|palm/.test(name) && r() > 0.12 + 0.88 * smooth(0.32, 0.62, G.noise2(p.x * 0.022 + 31, p.z * 0.022 - 17))) continue;
+        if (/pine|oak_|swamp_tree|deadtree|palm/.test(name) && r() > 0.12 + 0.88 * smooth(0.32, 0.62, G.noise2(p.x * 0.022 + 31, p.z * 0.022 - 17))) continue;
         put(name, p.x, p.z, r.range(s0, s1));
         i++;
       }

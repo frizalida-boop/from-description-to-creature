@@ -54,6 +54,21 @@ def t_brick():
     return n01(a - mortar * 0.5)
 def t_smooth():
     return n01(nz(64)) * 0.4 + 0.6
+def t_spots():
+    # белые крапины на шляпке
+    a = n01(nz(64)) * 0.15 + 0.85
+    y, x = np.mgrid[0:N, 0:N]
+    r2 = np.random.default_rng(9)
+    for _ in range(40):
+        cx, cy, rr = r2.integers(0, N), r2.integers(0, N), r2.integers(5, 12)
+        d = ((x - cx + N // 2) % N - N // 2) ** 2 + ((y - cy + N // 2) % N - N // 2) ** 2
+        a = np.where(d < rr * rr, 3.2, a)
+    return a / 3.2
+def t_rings():
+    # годичные кольца на срезе
+    y, x = np.mgrid[0:N, 0:N]
+    d = np.sqrt(((x % 128) - 64.0) ** 2 + ((y % 128) - 64.0) ** 2)
+    return n01(0.6 + 0.4 * np.sin(d * 0.9 + n01(nz(16)) * 3) + n01(nz(32)) * 0.3)
 
 def img(name, arr, normal=False):
     im = bpy.data.images.new(name, N, N, alpha=False)
@@ -112,6 +127,16 @@ M = {
     'kelp': mat('kelp', (0.06, 0.2, 0.12), 0.7),
     'fruitleaves': mat('fruitleaves', (0.09, 0.2, 0.08), 0.85, t_leaf),
     'twig': mat('twig', (0.25, 0.18, 0.11), 0.95, t_bark),
+    # карточки листвы: прозрачность и рисунок листьев добавляет игра (по имени материала)
+    'leafcard': mat('leafcard', (0.12, 0.25, 0.1), 0.9),
+    'needlecard': mat('needlecard', (0.07, 0.17, 0.13), 0.9),
+    'vine': mat('vine', (0.1, 0.17, 0.07), 0.9),
+    'vineleaf': mat('vineleaf', (0.1, 0.24, 0.08), 0.9),
+    'shroomcap': mat('shroomcap', (0.62, 0.1, 0.06), 0.55, t_spots),
+    'shroomtan': mat('shroomtan', (0.45, 0.3, 0.17), 0.7, t_smooth),
+    'shroomstem': mat('shroomstem', (0.75, 0.72, 0.64), 0.8, t_smooth),
+    'bracket': mat('bracket', (0.42, 0.3, 0.16), 0.85, t_rings),
+    'cutwood': mat('cutwood', (0.42, 0.3, 0.18), 0.9, t_rings),
 }
 
 # ---------------------------------------------------------------- helpers
@@ -193,6 +218,27 @@ def prop(name, **extras):
     for k, v in extras.items(): e[k] = v
     return e
 
+def card(name, m, parent, base, d, side, length, width, droop=0.15, segs=3):
+    """Карточка листвы/хвои: полоса с UV от основания (v=0) к кончику (v=1), слегка провисает."""
+    bm = bmesh.new(); uvl = bm.loops.layers.uv.new('UVMap')
+    d = Vector(d).normalized(); s = Vector(side).normalized(); b = Vector(base)
+    rows, uvs = [], {}
+    for i in range(segs + 1):
+        tt = i / segs
+        c = b + d * (length * tt) + Vector((0, -droop * length * tt * tt, 0))
+        row = []
+        for k, sg in enumerate((-0.5, 0.5)):
+            q = c + s * (width * sg * (1 - 0.35 * tt * tt))
+            v = bm.verts.new(G(q.x, q.y, q.z)); uvs[v] = (k, tt); row.append(v)
+        rows.append(row)
+    for i in range(segs):
+        f = bm.faces.new((rows[i][0], rows[i][1], rows[i + 1][1], rows[i + 1][0]))
+        for l in f.loops: l[uvl].uv = uvs[l.vert]
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); me.shade_smooth()
+    ob = bpy.data.objects.new(un(name), me); coll.objects.link(ob)
+    me.materials.append(M[m]); ob.parent = parent
+    return ob
+
 def branch_tree(seed, height, spread, levels=3, base_r=0.35):
     random.seed(seed)
     nodes, edges = [((0, 0, 0), base_r)], []
@@ -214,29 +260,118 @@ def branch_tree(seed, height, spread, levels=3, base_r=0.35):
     return nodes, edges
 
 # ================================================================ TREES
-for i, (h, layers, w) in enumerate([(9, 5, 2.4), (12, 6, 2.6), (7, 4, 2.0)]):
-    p = prop('pine_%d' % i, zone='forest,mountains', collide=0.45)
-    cone('trunk', 'bark', p, (0, 0, 0), 0.3, 0.08, h * 0.92, seg=7)
-    for k in range(layers):
-        t = k / layers
-        y = h * (0.22 + t * 0.72)
-        rr = w * (1 - t * 0.78)
-        cone('crown', 'needles', p, (0, y - rr * 0.4, 0), rr, 0.05, rr * 1.35, seg=9, jitter=rr * 0.12, seed=i * 10 + k)
-p = prop('pine_snow', zone='mountains', collide=0.45)
-cone('trunk', 'bark', p, (0, 0, 0), 0.3, 0.08, 8, seg=7)
-for k in range(5):
-    t = k / 5; y = 8 * (0.22 + t * 0.72); rr = 2.2 * (1 - t * 0.78)
-    cone('crown', 'needles', p, (0, y - rr * 0.4, 0), rr, 0.05, rr * 1.35, seg=9, jitter=rr * 0.12, seed=70 + k)
-    cone('snow', 'snow', p, (0, y - rr * 0.4 + rr * 0.55, 0), rr * 0.62, 0.04, rr * 0.82, seg=9, jitter=rr * 0.06, seed=80 + k)
+def pine(p, h, w, seed, snow=False):
+    # ель: ствол, плотная тёмная сердцевина и мутовки поникших веток-карточек с хвоей
+    random.seed(seed)
+    cone('trunk', 'bark', p, (0, 0, 0), 0.3, 0.05, h * 0.95, seg=7)
+    for k in range(3):
+        cone('crown', 'needles', p, (0, h * (0.26 + k * 0.22), 0), w * (0.34 - k * 0.08), 0.04, h * 0.32, seg=7, jitter=0.08, seed=seed + k)
+    whorls = max(6, int(h * 0.85))
+    for k in range(whorls):
+        t = k / whorls; y = h * (0.2 + t * 0.74); L = w * (1.08 - t * 0.86) * random.uniform(0.85, 1.1)
+        nb = 6 if t < 0.55 else 5
+        a0 = random.uniform(0, 6.283)
+        for b in range(nb):
+            a = a0 + b / nb * 6.283 + random.uniform(-0.25, 0.25)
+            d = Vector((math.cos(a), -0.1 - 0.3 * (1 - t), math.sin(a))).normalized()
+            sd = Vector((-math.sin(a), 0.0, math.cos(a)))
+            up = sd.cross(d).normalized()
+            card('needle', 'needlecard', p, (0, y, 0), d, sd, L, L * 0.62, droop=0.28)
+            if t < 0.65:
+                card('needle', 'needlecard', p, (0, y + 0.05, 0), d, (sd * 0.35 + up).normalized(), L * 0.8, L * 0.38, droop=0.22, segs=2)
+    cone('crown', 'needles', p, (0, h * 0.86, 0), 0.32, 0.02, h * 0.17, seg=6)
+    if snow:
+        for k in range(4):
+            tt = k / 4; rr = w * (0.95 - tt * 0.7)
+            cone('snow', 'snow', p, (0, h * (0.3 + tt * 0.55), 0), rr * 0.75, 0.04, rr * 0.5, seg=9, jitter=rr * 0.1, seed=80 + k)
+
+for i, (h, w) in enumerate([(9, 2.5), (12, 2.8), (7, 2.1)]):
+    pine(prop('pine_%d' % i, zone='forest,mountains', collide=0.45), h, w, 10 + i * 7)
+pine(prop('pine_snow', zone='mountains', collide=0.45), 8, 2.3, 70, snow=True)
+
+def vine(p, top, length, seed):
+    # лиана: тонкий стебель вниз с покачиванием и листья по очереди с двух сторон
+    random.seed(seed)
+    n = max(3, int(length / 0.5)); pts = []
+    for k in range(n + 1):
+        tt = k / n
+        pts.append(((top[0] + math.sin(tt * 5 + seed) * 0.12, top[1] - length * tt, top[2] + math.cos(tt * 4 + seed) * 0.12), 0.03 * (1 - 0.5 * tt)))
+    for k in range(n):
+        (x0, y0, z0), _ = pts[k]; (x1, y1, z1), _ = pts[k + 1]
+        dv = Vector((x1 - x0, y1 - y0, z1 - z0))
+        for sd in (Vector((1, 0, 0)), Vector((0, 0, 1))):
+            card('vine', 'vine', p, (x0, y0, z0), dv, sd, dv.length, 0.05, droop=0, segs=1)
+    for k in range(1, n + 1):
+        x, y, z = pts[k][0]; a = k * 2.4 + seed
+        d = Vector((math.cos(a), -0.35, math.sin(a))).normalized()
+        card('vleaf', 'vineleaf', p, (x, y, z), d, Vector((-math.sin(a), 0.2, math.cos(a))), 0.42, 0.34, droop=0.1, segs=1)
+
+def oak(p, seed, height, vines=0):
+    nodes, edges = branch_tree(seed, height, 0.95, 2, 0.5)
+    skin_tree('trunk', 'bark', p, nodes, edges)
+    random.seed(seed + 5)
+    # корни расходятся от ствола
+    for k in range(5):
+        a = k / 5 * 6.283 + random.uniform(-0.3, 0.3)
+        skin_tree('root', 'bark', p, [((0, 0.5, 0), 0.32), ((math.cos(a) * 0.8, 0.12, math.sin(a) * 0.8), 0.18), ((math.cos(a) * 1.5, -0.1, math.sin(a) * 1.5), 0.06)], [(0, 1), (1, 2)])
+    tips = [n[0] for n in nodes[len(nodes) // 3:] if n[0][1] > height * 0.45]
+    centers = random.sample(tips, min(14, len(tips)))
+    for k, tp in enumerate(centers):
+        r = random.uniform(1.45, 2.05)
+        c = (tp[0], tp[1] + 0.35, tp[2])
+        blob('crown', 'leaves', p, c, r * 0.8, sub=1, amp=0.4, freq=1.9, seed=k + seed * 3, scale=(1, 0.75, 1))
+        # кружевной край кроны: веточки с листьями лежат по кроне, как черепица, и свисают по краям
+        for q in range(14):
+            th = random.uniform(0, 6.283); ph = random.uniform(-0.6, 1.25)
+            o = Vector((math.cos(th) * math.cos(ph), math.sin(ph) * 0.75, math.sin(th) * math.cos(ph)))
+            b = Vector(c) + o * r * 0.62
+            d = (o * 0.7 + Vector((random.uniform(-0.25, 0.25), -0.35, random.uniform(-0.25, 0.25)))).normalized()
+            sd = d.cross(Vector((0, 1, 0)))
+            if sd.length < 0.1: sd = Vector((1, 0, 0))
+            card('leaf', 'leafcard', p, (b.x, b.y, b.z), d, sd, r * 0.85, r * 0.9, droop=0.1, segs=1)
+    for k in range(vines):
+        c = centers[k % len(centers)]
+        vine(p, (c[0] + random.uniform(-0.6, 0.6), c[1] - 0.6, c[2] + random.uniform(-0.6, 0.6)), random.uniform(2.2, 4.2), seed * 10 + k)
 
 for i in range(2):
-    p = prop('oak_%d' % i, zone='forest,lake,ruins', collide=0.55)
-    nodes, edges = branch_tree(20 + i, 6.5, 0.9, 1, 0.5)
-    skin_tree('trunk', 'bark', p, nodes, edges)
-    tips = [n[0] for n in nodes[len(nodes) // 3:]]
-    random.seed(40 + i)
-    for k, tp in enumerate(random.sample(tips, min(6, len(tips)))):
-        blob('crown', 'leaves', p, (tp[0], tp[1] + 0.4, tp[2]), random.uniform(1.8, 2.6), sub=2, amp=0.3, freq=1.2, seed=k + i * 20, scale=(1, 0.75, 1))
+    oak(prop('oak_%d' % i, zone='forest,lake,ruins', collide=0.55), 20 + i, 6.5)
+oak(prop('oak_2', zone='forest,lake,swamp', collide=0.55), 23, 7.2, vines=7)
+
+# упавшие замшелые брёвна с грибами и трутовиками
+def mossy_log(name, seed, L):
+    p = prop(name, zone='forest,lake,swamp,mushroom', collide=0.5)
+    random.seed(seed)
+    R = random.uniform(0.34, 0.46)
+    pts = [((-L / 2 + L * k / 6, R * 0.92 + random.uniform(-0.03, 0.03), random.uniform(-0.07, 0.07)), R * (1 - 0.14 * k / 6) * random.uniform(0.94, 1.05)) for k in range(7)]
+    skin_tree('trunk', 'bark', p, pts, [(k, k + 1) for k in range(6)], 1)
+    for e, sg in ((0, -1), (6, 1)):
+        bm = bmesh.new(); bmesh.ops.create_circle(bm, cap_ends=True, segments=10, radius=pts[e][1] * 0.92)
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=__import__('mathutils').Matrix.Rotation(math.pi / 2 * sg, 3, 'Y'))
+        x, y, z = pts[e][0]; bmesh.ops.translate(bm, vec=G(x + sg * 0.02, y, z), verts=bm.verts)
+        to_obj('cut', bm, 'cutwood', p, smooth=False, uvs=1.2)
+    blob('moss', 'moss', p, (0, R * 1.72, 0), 1.0, sub=3, amp=0.25, freq=2.5, seed=seed, scale=(L * 0.44, 0.17, R * 0.9))
+    for k in range(3):
+        blob('moss', 'moss', p, (random.uniform(-L * 0.4, L * 0.4), R * random.uniform(0.6, 1.1), (R + 0.02) * random.choice((-1, 1))), random.uniform(0.18, 0.3), sub=2, amp=0.3, freq=3, seed=seed + k, scale=(1.4, 0.8, 0.35))
+    for k in range(random.randint(4, 7)):
+        th = random.uniform(-1.1, 1.1); x = random.uniform(-L * 0.42, L * 0.42)
+        bx, by, bz = x, R * 0.92 + math.cos(th) * R, math.sin(th) * R
+        hh = random.uniform(0.1, 0.22); cr = hh * random.uniform(0.7, 1.0)
+        skin_tree('stem', 'shroomstem', p, [((bx, by, bz), cr * 0.22), ((bx, by + hh, bz + math.sin(th) * hh * 0.4), cr * 0.18)], [(0, 1)])
+        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=5, radius=cr)
+        for v in bm.verts:
+            if v.co.z < 0: v.co.z *= 0.12
+            v.co.z *= 0.6
+        bmesh.ops.translate(bm, vec=G(bx, by + hh, bz + math.sin(th) * hh * 0.4), verts=bm.verts)
+        to_obj('shroom', bm, 'shroomcap' if k % 3 else 'shroomtan', p, uvs=2.5)
+    for k in range(random.randint(2, 4)):
+        sgn = random.choice((-1, 1)); x = random.uniform(-L * 0.4, L * 0.4)
+        blob('bracket', 'bracket', p, (x, R * random.uniform(0.7, 1.2), sgn * (R + 0.04)), 0.16, sub=1, amp=0.1, scale=(1.2, 0.22, 0.75), flat_bottom=True)
+    for k in range(3):
+        x = random.uniform(-L * 0.35, L * 0.35); a = random.uniform(0, 6.283)
+        card('sprout', 'leafcard', p, (x, R * 1.85, 0), Vector((math.cos(a) * 0.3, 1, math.sin(a) * 0.3)), Vector((-math.sin(a), 0, math.cos(a))), 0.45, 0.35, droop=-0.05, segs=2)
+    return p
+mossy_log('mossy_log_0', 300, 3.6)
+mossy_log('mossy_log_1', 301, 2.6)
 
 for i in range(2):
     p = prop('deadtree_%d' % i, zone='ruins,mushroom,mountains', collide=0.4)
