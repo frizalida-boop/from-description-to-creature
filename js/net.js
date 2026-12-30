@@ -58,6 +58,36 @@ G.Net = {
     }, 4000);
   },
 
+  // Сколько игроков на каждом сервере (по лобби, без себя)
+  lobby() {
+    const count = {};
+    if (this.room) for (const p of this.room.peers()) { const s = p.presence && p.presence.srv; if (typeof s === 'string' && !p.sameTab) count[s] = (count[s] || 0) + 1; }
+    return count;
+  },
+  // Если сервер выбран одновременно с другом и вышло по разным серверам — собираемся на первом неполном, где уже кто-то есть
+  rebalance() {
+    if (!this.sv || this.moving) return;
+    const count = this.lobby(), mine = count[this.server] || 0;
+    const target = Object.keys(count).filter(s => s !== this.server && count[s] > 0 && count[s] < G.NET_CAP)
+      .sort((a, b) => (+a.slice(4)) - (+b.slice(4)))[0];
+    if (!target) return;
+    if (mine === 0 || (+target.slice(4)) < (+this.server.slice(4))) this.moveTo(target);
+  },
+  async moveTo(name) {
+    if (this.moving || name === this.server) return;
+    this.moving = true;
+    try {
+      await this.leaveServer();
+      this.sv = await this.room.join(name); this.server = name;
+      this.room.presence({ srv: name });
+      this.sv.onPeers(() => { this.syncRemotes(); if (this.game.ui.current === 'online') this.render(); });
+      this.sv.onConnection(c => this.setStatus(c ? 'online' : 'connecting'));
+      this.setStatus('online'); this.sendNow();
+      if (this.game.ui.current === 'online') this.render();
+    } catch (e) { console.warn('net move', e); }
+    this.moving = false;
+  },
+
   async leaveServer() {
     if (this.sv) { try { await this.sv.leave(); } catch (e) {} }
     this.sv = null; this.server = null; this.clearRemotes();
@@ -106,6 +136,8 @@ G.Net = {
     for (const [, R] of this.remotes) this.moveRemote(R, dt);
     this.badgeT = (this.badgeT || 0) - dt;
     if (this.badgeT <= 0) { this.badgeT = 1; this.setStatus(this.status); this.checkPack(); }
+    this.balT = (this.balT || 6) - dt;
+    if (this.balT <= 0) { this.balT = 6; this.rebalance(); }
   },
 
   // Чужие игроки: создаём существо по паспорту, двигаем к присланной точке
@@ -113,7 +145,7 @@ G.Net = {
     if (!this.sv || !this.game.scene) return;
     const seen = new Set();
     for (const p of this.sv.peers()) {
-      if (p.sameTab || p.kind !== 'viewer' || !p.presence || !p.presence.c || !Array.isArray(p.presence.s)) continue;
+      if (p.sameTab || p.kind === 'agent' || !p.presence || !p.presence.c || !Array.isArray(p.presence.s)) continue;
       seen.add(p.peer);
       let R = this.remotes.get(p.peer);
       const key = JSON.stringify(p.presence.c);
@@ -239,6 +271,14 @@ G.Net = {
     h += '<p class="note">Когда сервер заполнен, новые игроки попадают на следующий.</p><div class="net-list">';
     for (const p of peers) h += '<div class="qrow">' + (p.sameTab ? '⭐ ' : '') + e(String(p.presence.c.name || 'Игрок')) + ' <span class="note">ур. ' + (+p.presence.lv || 1) + (p.guest ? ' · гость' : '') + '</span></div>';
     h += '</div>';
+    // список серверов: можно перейти к другу вручную
+    const count = this.lobby(); count[this.server] = Math.max(count[this.server] || 0, 0);
+    const list = Object.keys(count).filter(s => count[s] > 0 || s === this.server).sort((a, b) => (+a.slice(4)) - (+b.slice(4)));
+    if (list.length > 1) {
+      h += '<h3>🗺 Серверы</h3><div class="net-list">';
+      for (const s of list) h += '<div class="qrow">Сервер ' + e(s.slice(4)) + ' <span class="note">' + (s === this.server ? 'ты здесь' : (count[s] + ' игр.')) + '</span>' + (s !== this.server && count[s] < G.NET_CAP ? ' <button class="small" data-srv="' + e(s) + '">Перейти</button>' : '') + '</div>';
+      h += '</div>';
+    }
     const packs = this.packs();
     h += '<h3>🐾 Стаи</h3>';
     if (this.pack) {
@@ -256,6 +296,7 @@ G.Net = {
     }
     body.innerHTML = h;
     const $ = id => document.getElementById(id);
+    body.querySelectorAll('[data-srv]').forEach(b => b.onclick = () => this.moveTo(b.getAttribute('data-srv')));
     if ($('net-create')) $('net-create').onclick = () => { this.createPack($('net-pack-name').value); this.render(); };
     if ($('net-leave')) $('net-leave').onclick = () => { this.leavePack(); this.render(); };
     if ($('net-role')) $('net-role').onchange = (ev) => { this.setRole(ev.target.value); this.render(); };
