@@ -91,59 +91,62 @@ G.Motion = {
       if (T.ok && this.near(rig)) this.bend(T, T.y * 0.9, T.p * (fly ? 0.6 : 0.9), wave, T.ph);
     });
   },
-  // Нога из одной детали гнётся в двух местах: колено (~45% длины) и голеностоп (~80%).
-  // Положительный угол уводит нижнюю часть назад, как поворот всей ноги.
+  // Суставы ног берутся из формы самой детали (как она построена в Blender): точка, где нога выгибается вперёд
+  // (колено/скакательный сустав сверху), и где выгибается назад. dir +1 — сустав смотрит вперёд, −1 — назад.
+  // Сгиб сустава на угол f поворачивает всё ниже него на dir·f (положительное — назад).
+  LEG_JOINTS: {"slender":[[-0.42,0.05,1],[-0.72,-0.06,-1]],"pillar":[[-0.45,0.02,1]],"hoof":[[-0.4,0.03,1],[-0.72,-0.04,-1]],"clawed":[[-0.4,0.08,1],[-0.85,0,-1]],"avian":[[-0.45,-0.06,-1]],"humanoid":[[-0.48,0.03,1]],"webbed":[[-0.45,0.05,1]],"talon":[[-0.35,-0.06,-1],[-0.7,0.06,1]],"shaggy":[[-0.45,0.03,1]],"spiked":[[-0.42,0.06,1]],"stilt":[[-0.5,-0.04,-1]],"clawfoot":[[-0.45,0.06,1],[-0.85,-0.04,-1]],"bigcat":[[-0.3,0.07,1],[-0.74,-0.06,-1]],"canid":[[-0.36,0.06,1],[-0.74,-0.06,-1]],"horse":[[-0.16,0.02,1],[-0.46,-0.01,-1]],"dragonleg":[[-0.4,0.09,1],[-0.78,-0.04,-1]],"frog":[[-0.34,0.2,1],[-0.9,-0.06,-1]],"raptorleg":[[-0.36,0.03,1],[-0.66,-0.04,-1]],"bear":[[-0.45,0.04,1],[-0.7,0,-1]],"moonleg":[[-0.36,0.08,1],[-0.66,-0.04,-1]]},
   joints(rig, s, dt, st, A, hov, lnd) {
     if (!rig.legs.length || rig.body === 'fish' || rig.body === 'insect') return;
     if (!st.jl) st.jl = rig.legs.map(L => (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) ? null : this.prepLeg(rig, L));
     const SM = G.STYLE_MOD[s.style] || {}, ph = (s.phase || 0) * (SM.freq || 1), mv = G.clamp(s.move || 0, 0, 1.5);
-    const biped = rig.body === 'biped', t = s.time || 0, near = this.near(rig);
+    const biped = rig.body === 'biped' || rig.body === 'bird', near = this.near(rig);
     const crouch = (s.crouch ? 1 : 0) + (s.sleep ? 1.2 : 0) + (s.pose === 'shy' ? 0.4 : 0);
     const jump = !s.fly && s.air ? 1 : 0;
     rig.legs.forEach((L, i) => {
       const J = st.jl[i]; if (!J || !J.ok) return;
       const front = !biped && L.pivot.parent.position.z > st.zMid;
-      // шаг: на выносе вперёд колено сгибается и лапа поднимается, на опоре нога почти прямая
-      const c = Math.cos(ph + L.phase), lift = Math.max(0, -c) * Math.min(1, mv * 1.4), plant = Math.max(0, c) * Math.min(1, mv);
-      let k, a;
-      if (biped) { k = 0.06 + 1.0 * lift + 0.12 * plant; a = -0.06 - 0.45 * lift; }
-      else if (front) { k = 0.04 + 1.05 * lift + 0.08 * plant; a = 0.55 * lift; }
-      else { k = 0.22 + 0.75 * lift + 0.1 * plant; a = -0.34 - 0.55 * lift; }
-      k += Math.sin(t * 1.7 + i) * 0.015 * (1 - Math.min(1, mv));          // переминается на месте
-      // присел, лёг, прыжок
-      k += crouch * (front ? 0.45 : 0.6); a -= crouch * (front ? 0.3 : 0.55);
-      k += jump * (front ? 0.9 : 0.6); a += jump * (front ? 0.4 : -0.2);
-      // полёт: передние подогнуты под грудь, задние вытянуты назад; зависание — свисают с мягким сгибом; посадка — выпрямлены
-      if (A > 0.002) {
-        const fk = front ? 1.6 : biped ? 0.5 : 0.35, fa = front ? 0.65 : 0.55;
-        const hk = front ? 1.35 : 0.5, ha = front ? 0.4 : -0.25;
-        const rk = 0.25, ra = -0.3;
-        const ak = (fk * (1 - hov) + hk * hov) * (1 - lnd) + rk * lnd, aa = (fa * (1 - hov) + ha * hov) * (1 - lnd) + ra * lnd;
-        k = k * (1 - A) + ak * A; a = a * (1 - A) + aa * A;
-      }
-      const r = 1 - Math.exp(-14 * dt);
-      J.k += (k - J.k) * r; J.a += (a - J.a) * r;
+      // вынос ноги вперёд: суставы сгибаются и лапа поднимается; на опоре нога в своей обычной форме
+      const c = Math.cos(ph + L.phase), lift = Math.max(0, -c) * Math.min(1, mv * 1.4);
+      J.js.forEach((j, n) => {
+        const lower = n === J.js.length - 1 && n > 0;
+        let ang;
+        if (front) {
+          // передняя: запястье подгибает лапу назад, локоть чуть помогает
+          ang = lower ? 1.0 * lift + 0.35 * jump - 0.3 * crouch : 0.3 * lift + 0.35 * crouch + 0.2 * jump;
+        } else {
+          // задняя и у двуногих: колено и скакательный сустав сгибаются вместе
+          ang = j.d * ((biped ? 0.9 : lower ? 0.7 : 0.5) * lift + 0.55 * crouch + 0.5 * jump);
+        }
+        if (A > 0.002) {
+          // полёт: передние подобраны под грудь, задние вытянуты назад; зависание — свисают; посадка — выпрямлены
+          const fl = front ? (lower ? 1.4 : 0.5) : (lower ? 0.7 : 0.2);
+          const hv = front ? (lower ? 1.1 : 0.4) : j.d * 0.3;
+          const ld = front && lower ? -0.15 : 0;
+          const air = (fl * (1 - hov) + hv * hov) * (1 - lnd) + ld * lnd;
+          ang = ang * (1 - A) + air * A;
+        }
+        j.a += (ang - j.a) * (1 - Math.exp(-14 * dt));
+      });
       if (near) this.bendLeg(J);
     });
   },
   prepLeg(rig, L) {
-    const J = { k: 0, a: 0, ok: false, meshes: [] }, lg = L.pivot;
+    const J = { ok: false, meshes: [], js: [] }, lg = L.pivot;
     rig.group.updateMatrixWorld(true);
     const Pinv = new THREE.Matrix4().copy(lg.matrixWorld).invert(), v = new THREE.Vector3();
     const meshes = [];
     lg.traverse(o => { if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !o.userData.coat && o.visible && o.geometry && o.geometry.attributes.position) meshes.push(o); });
     if (!meshes.length) return J;
-    // нога идёт вниз от шарнира: длина по оси −y пространства шарнира
     let top = -1e9, bot = 1e9;
     const data = meshes.map(m => { const M = new THREE.Matrix4().multiplyMatrices(Pinv, m.matrixWorld), P = m.geometry.attributes.position;
       for (let i = 0; i < P.count; i += 2) { v.fromBufferAttribute(P, i).applyMatrix4(M); top = Math.max(top, v.y); bot = Math.min(bot, v.y); }
       return { m, M }; });
     const len = top - bot; if (len < 1e-3) return J;
+    // суставы детали в её пространстве → в пространство шарнира ноги (деталь лежит внутри с тем же масштабом)
+    const id = L.id, tbl = this.LEG_JOINTS[id] || [[-0.45, 0.03, 1], [-0.75, -0.03, -1]];
+    const lgM = new THREE.Matrix4().multiplyMatrices(Pinv, (lg.children[0] || lg).matrixWorld);
+    for (const [y, z, d] of tbl) { const p = new THREE.Vector3(0, y, z).applyMatrix4(lgM); J.js.push({ p, d, a: 0, u: G.clamp((top - p.y) / len, 0, 1) }); }
     const B = this.BUCKETS, uOf = (y) => G.clamp((top - y) / len, 0, 1);
-    // центры сечений у колена и голеностопа
-    const ctr = (u0) => { const c = new THREE.Vector3(); let n = 0; for (const d of data) { const P = d.m.geometry.attributes.position; for (let i = 0; i < P.count; i += 2) { v.fromBufferAttribute(P, i).applyMatrix4(d.M); if (Math.abs(uOf(v.y) - u0) < 0.06) { c.add(v); n++; } } } return n ? c.divideScalar(n) : new THREE.Vector3(0, top - u0 * len, 0); };
-    J.knee = ctr(0.45); J.ankle = ctr(0.8); J.knee.x = J.ankle.x = 0;
-    J.ax = new THREE.Vector3(1, 0, 0);
     for (const d of data) {
       const m = d.m, g0 = m.geometry, g = g0.clone();
       rig.group.traverse(o => { if (o.geometry === g0) o.geometry = g; });
@@ -159,20 +162,22 @@ G.Motion = {
       });
       J.meshes.push({ m, g, M: d.M, Mi: new THREE.Matrix4().copy(d.M).invert(), p0, n0, bk, ims, mats: Array.from({ length: B }, () => new THREE.Matrix4()) });
     }
-    J.ok = true; J.pk = J.pa = 1e9;
+    J.ok = true; J.prev = '';
     return J;
   },
   bendLeg(J) {
-    if (Math.abs(J.k - J.pk) < 0.004 && Math.abs(J.a - J.pa) < 0.004) return;
-    J.pk = J.k; J.pa = J.a;
-    const B = this.BUCKETS, R = this._m, K = this._K || (this._K = new THREE.Matrix4()), Aq = this._A || (this._A = new THREE.Matrix4()), T1 = this._T1 || (this._T1 = new THREE.Matrix4());
+    const key = J.js.map(j => Math.round(j.a * 250)).join(',');
+    if (key === J.prev) return;
+    J.prev = key;
+    const B = this.BUCKETS, R = this._m, Q = this._K || (this._K = new THREE.Matrix4()), T1 = this._T1 || (this._T1 = new THREE.Matrix4()), Acc = this._A || (this._A = new THREE.Matrix4());
     const sm = (x, a, b) => { const q = G.clamp((x - a) / (b - a), 0, 1); return q * q * (3 - 2 * q); };
     const rotAbout = (out, p, ang) => { out.makeTranslation(-p.x, -p.y, -p.z); T1.makeRotationX(ang).multiply(out); out.makeTranslation(p.x, p.y, p.z).multiply(T1); return out; };
     const mats = this._lm || (this._lm = Array.from({ length: B }, () => new THREE.Matrix4()));
     for (let b = 0; b < B; b++) {
       const u = b / (B - 1);
-      rotAbout(K, J.knee, J.k * sm(u, 0.38, 0.52)); rotAbout(Aq, J.ankle, J.a * sm(u, 0.74, 0.86));
-      mats[b].multiplyMatrices(K, Aq);
+      Acc.identity();
+      for (const j of J.js) { if (!j.a) continue; Acc.multiply(rotAbout(Q, j.p, j.a * sm(u, j.u - 0.05, j.u + 0.05))); }
+      mats[b].copy(Acc);
     }
     for (const D of J.meshes) {
       for (let b = 0; b < B; b++) D.mats[b].multiplyMatrices(D.Mi, mats[b]).multiply(D.M);

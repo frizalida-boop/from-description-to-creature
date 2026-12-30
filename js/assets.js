@@ -394,7 +394,7 @@ G.buildModelFromParts = function (p) {
     const n = +k.split('_')[1];
     if (p.body === 'insect') rig.legs.push({ pivot: piv, phase: ((n % 2) ^ (Math.floor(n / 2) % 2)) ? Math.PI : 0, insect: true });
     else if (p.body === 'fish') rig.legs.push({ pivot: piv, phase: n, tentacle: true });
-    else rig.legs.push({ pivot: piv, phase: [0, Math.PI, Math.PI, 0][n] || 0 });
+    else rig.legs.push({ pivot: piv, phase: [0, Math.PI, Math.PI, 0][n] || 0, id: sel.leg });
   });
   ['arm_0', 'arm_1'].forEach((k, i) => { if (arm && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(arm)); if (i) piv.scale.x = -1; rig.arms.push({ pivot: piv, phase: i ? 0 : Math.PI, side: i ? 1 : -1 }); } });
   ['fin_0', 'fin_1'].forEach((k, i) => { if (fin && bs[k]) { const piv = at(body, bs[k]); piv.add(cloneOf(fin)); if (i) piv.scale.x = -1; piv.userData.side = i ? 1 : -1; rig.fins.push(piv); } });
