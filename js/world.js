@@ -474,7 +474,10 @@ G.World = function (scene, quality) {
     const y = G.heightAt(x, z) + ((extra && extra.dy) || 0);
     (placed[name] = placed[name] || []).push(Object.assign({ x, y, z, s, rot: r() * Math.PI * 2 }, extra || {}));
     const P = this.lib.get(name);
-    if (P.collide && !(extra && extra.noCollide)) this.addCollider(x, z, P.collide * s, (P.camR || 0) * s);
+    // на камни, стены, колонны, брёвна и шляпки грибов можно запрыгнуть и встать
+    const top = G.STANDABLE.test(name) && P.height ? y + P.height * s * (/mushroom/.test(name) ? 1 : 0.92) : null;
+    const capR = /mushroom/.test(name) ? 2.2 : 1;
+    if (P.collide && !(extra && extra.noCollide)) this.addCollider(x, z, P.collide * s, (P.camR || 0) * s, top, capR);
   };
   const free = (x, z, rad) => { const cx = Math.floor(x / 8), cz = Math.floor(z / 8); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const a = this.grid.get((cx + i) + ',' + (cz + j)); if (a) for (const c of a) if (Math.hypot(c.x - x, c.z - z) < c.r + rad) return false; } return true; };
   const dry = (x, z, m) => G.heightAt(x, z) > G.WATER_Y + (m == null ? 0.4 : m);
@@ -943,8 +946,10 @@ G.World.prototype.buildChunks = function (placed) {
     this.chunks.push({ group, x: (cx + 0.5) * CH, z: (cz + 0.5) * CH });
   });
 };
-G.World.prototype.addCollider = function (x, z, rad, camR) {
+G.STANDABLE = /rock|cliff|wall|arch|column|statue|stone|log|stump|basalt|boulder|brick|crate|ice|altar|block|ruin|mushroom_(giant|king)|crystal/;
+G.World.prototype.addCollider = function (x, z, rad, camR, top, capR) {
   const c = { x, z, r: rad, cam: Math.max(rad, camR || 0) };
+  if (top != null) { c.top = top; c.topR = rad * (capR || 1); }
   this.colliders.push(c);
   const k = Math.floor(x / 8) + ',' + Math.floor(z / 8);
   if (!this.grid.has(k)) this.grid.set(k, []);
@@ -952,12 +957,27 @@ G.World.prototype.addCollider = function (x, z, rad, camR) {
 };
 
 // Выталкивает позицию из деревьев и камней, держит в пределах мира.
-G.World.prototype.collide = function (pos, rad) {
+G.stepH = (size) => 0.3 + 0.3 * Math.min(2, size || 1);
+// верх предмета под точкой, если на него можно встать (или шагнуть)
+G.World.prototype.surfaceAt = function (x, z, y, size) {
+  let g = -1e9; const cx = Math.floor(x / 8), cz = Math.floor(z / 8), st = G.stepH(size);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const arr = this.grid.get((cx + i) + ',' + (cz + j)); if (!arr) continue;
+    for (const c of arr) {
+      if (c.top == null || c.top <= g || y < c.top - st) continue;
+      const dx = x - c.x, dz = z - c.z;
+      if (dx * dx + dz * dz < c.topR * c.topR) g = c.top;
+    }
+  }
+  return g;
+};
+G.World.prototype.collide = function (pos, rad, size) {
   const cx = Math.floor(pos.x / 8), cz = Math.floor(pos.z / 8);
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
     const arr = this.grid.get((cx + i) + ',' + (cz + j));
     if (!arr) continue;
     for (const c of arr) {
+      if (c.canopy || (c.top != null && pos.y > c.top - G.stepH(size))) continue;    // стоит сверху — не выталкивает
       const dx = pos.x - c.x, dz = pos.z - c.z;
       const d = Math.hypot(dx, dz), min = c.r + rad;
       if (d < min && d > 0.0001) { pos.x = c.x + dx / d * min; pos.z = c.z + dz / d * min; }

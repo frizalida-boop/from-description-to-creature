@@ -1371,23 +1371,48 @@ mleg('moonleg', 'night,stealth,agile,predator', 'quadruped',
 
 # Animal legs like the NPCs': one part holds both shapes, the game shows "front" on front legs and "hind" on back legs.
 # Front: shoulder - elbow (points back) - wrist (points forward) - paw.  Hind: hip - stifle (forward) - hock (back) - paw.
-def animal_leg(pid, tags, hoof):
-    k = 0.8 if hoof else 1.0
+def animal_leg(pid, tags, hoof, T=1.0, M=1.0, fur=0.0, spikes=0):
+    # T — толщина кости, M — мышцы, fur — пряди шерсти сзади, spikes — шипы-чешуи вдоль ноги.
+    # Суставы на тех же высотах, что у animalpaw: сгибы из motion.js подходят всем.
+    k = (0.8 if hoof else 1.0) * T
+    def extras(p, pts):
+        if spikes:
+            for i in range(int(spikes)):
+                t = i / max(1, spikes - 1); y = -0.1 - t * 0.6
+                prim('spike', 'cone', (0, y, -0.1 * T - 0.02 + 0.04 * t), (0.025 * T, 0.05 * T, 0.025 * T), 'dark', p, rot=(-2.2, 0, 0), seg=8)
+        if fur:
+            for i in range(5):
+                t = i / 4; y = -0.08 - t * 0.42
+                prim('fur', 'sphere', (0, y, -0.1 * T * (1.2 - t * 0.4)), (0.07 * T * fur, 0.11 * fur, 0.05 * T * fur), 'primary', p, rot=(0.5, 0, 0), seg=10)
     def fr(p):
-        chain('leg', [(0, 0.06, 0, (0.13, 0.15)), (0, -0.14, -0.04, (0.12, 0.13)), (0, -0.36, -0.1, (0.085 * k + 0.01, 0.09)),
-                      (0, -0.56, -0.05, 0.06 * k), (0, -0.82, 0.0, 0.045 * k), (0, -0.93, 0.04, 0.045 * k), (0, -0.97, 0.03, 0.045)], 'primary', p)
-        prim('elbow', 'sphere', (0, -0.36, -0.13), (0.06, 0.07, 0.06), 'primary', p, seg=10)
+        chain('leg', [(0, 0.06, 0, (0.13 * T, 0.15 * T)), (0, -0.14, -0.04, (0.12 * T * M, 0.13 * T * M)), (0, -0.36, -0.1, (0.085 * k + 0.01, 0.09 * T)),
+                      (0, -0.56, -0.05, 0.06 * k), (0, -0.82, 0.0, 0.045 * k), (0, -0.93, 0.04, 0.045 * k), (0, -0.97, 0.03, 0.045 * T)], 'primary', p)
+        prim('elbow', 'sphere', (0, -0.36, -0.13), (0.06 * T, 0.07 * T, 0.06 * T), 'primary', p, seg=10)
+        # плечо и предплечье: мышцы спереди и сзади, сухожилие над запястьем
+        prim('biceps', 'sphere', (0, -0.18, 0.03 * T), (0.09 * T * M, 0.13, 0.07 * T * M), 'primary', p, seg=12)
+        prim('forearm', 'sphere', (0, -0.5, -0.06), (0.055 * k * M, 0.12, 0.05 * k * M), 'primary', p, seg=10)
+        prim('wrist', 'sphere', (0, -0.82, -0.005), (0.04 * k, 0.04, 0.042 * k), 'primary', p, seg=8)
+        extras(p, None)
         sock(p, 'foot', (0, -0.98, 0.03))
     def hi(p):
-        chain('leg', [(0, 0.06, 0, (0.15, 0.17)), (0, -0.16, 0.07, (0.14, 0.15)), (0, -0.36, 0.12, (0.09, 0.1)),
-                      (0, -0.5, 0.0, (0.07 * k, 0.075)), (0, -0.66, -0.12, 0.048 * k), (0, -0.84, -0.06, 0.042 * k), (0, -0.97, 0.03, 0.045)], 'primary', p)
-        prim('calf', 'sphere', (0, -0.46, -0.02), (0.06, 0.11, 0.065), 'primary', p, seg=10)
-        prim('heel', 'sphere', (0, -0.65, -0.15), (0.035, 0.04, 0.04), 'primary', p, seg=8)
+        chain('leg', [(0, 0.06, 0, (0.15 * T, 0.17 * T)), (0, -0.16, 0.07, (0.14 * T * M, 0.15 * T * M)), (0, -0.36, 0.12, (0.09 * T, 0.1 * T)),
+                      (0, -0.5, 0.0, (0.07 * k, 0.075 * T)), (0, -0.66, -0.12, 0.048 * k), (0, -0.84, -0.06, 0.042 * k), (0, -0.97, 0.03, 0.045 * T)], 'primary', p)
+        prim('calf', 'sphere', (0, -0.46, -0.02), (0.06 * T * M, 0.11, 0.065 * T * M), 'primary', p, seg=10)
+        prim('heel', 'sphere', (0, -0.65, -0.15), (0.035 * T, 0.04, 0.04 * T), 'primary', p, seg=8)
+        # бедро: крупная мышца сзади и сверху, ахиллово сухожилие к пятке
+        prim('thigh', 'sphere', (0, -0.12, 0.0), (0.12 * T * M, 0.17, 0.12 * T * M), 'primary', p, seg=12)
+        chain('tendon', [(0, -0.48, -0.08, 0.022 * k), (0, -0.63, -0.15, 0.02 * k)], 'primary', p)
+        extras(p, None)
         sock(p, 'foot', (0, -0.98, 0.03))
     leg(pid, tags, 'quadruped', fr)
     leg(pid + '_h', 'hidden', 'quadruped', hi)   # задняя пара той же ноги, в конструкторе не показывается
 animal_leg('animalpaw', 'forest,agile,predator,strong', False)
 animal_leg('animalhoof', 'prey,magic,strong', True)
+animal_leg('animalcat', 'agile,predator,forest', False, T=0.82, M=1.15)
+animal_leg('animalbear', 'strong,tough,forest', False, T=1.35, M=1.25, fur=1.0)
+animal_leg('animaldeer', 'prey,agile,magic', True, T=0.72, M=0.85)
+animal_leg('animaldragon', 'strong,fire,predator', False, T=1.2, M=1.2, spikes=4)
+animal_leg('animalgoat', 'prey,tough,mountain', True, T=0.95, M=1.05, fur=0.7)
 
 def moonfoot(p):
     # wide gripping foot: three thick toes forward, one back, short dark claws

@@ -86,6 +86,45 @@ C.steerAround = function (dir) {
   const l2 = Math.hypot(dir.x, dir.z); dir.x = dir.x / l2 * len; dir.z = dir.z / l2 * len;
 };
 C.forward = function () { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); };
+
+// Хитбокс по телу (без крыльев и хвоста): капсула вдоль туловища, сверху вниз.
+G.hitCaps = function (c) {
+  const R = c.rig.radius || 0.5, K = c.rig.hitK || { w: 0.6, l: 0.95, z: 0 };
+  const r = Math.max(0.15, Math.min(K.w, K.l) * R), hl = Math.max(0, K.l * R - r), fx = Math.sin(c.yaw || 0), fz = Math.cos(c.yaw || 0);
+  const cx = c.pos.x + fx * K.z * R, cz = c.pos.z + fz * K.z * R;
+  return { ax: cx - fx * hl, az: cz - fz * hl, bx: cx + fx * hl, bz: cz + fz * hl, r, fx, fz, front: K.z * R + K.l * R };
+};
+// расстояние от точки до поверхности тела (по земле)
+G.hitDist = function (c, x, z) {
+  if (!c.rig) return Math.hypot(c.pos.x - x, c.pos.z - z) - 0.5;
+  const H = G.hitCaps(c), ex = H.bx - H.ax, ez = H.bz - H.az, L = ex * ex + ez * ez;
+  const t = L > 1e-6 ? G.clamp(((x - H.ax) * ex + (z - H.az) * ez) / L, 0, 1) : 0;
+  return Math.hypot(x - (H.ax + ex * t), z - (H.az + ez * t)) - H.r;
+};
+// откуда кусает: передний край тела
+G.mouthAt = function (c) { const H = G.hitCaps(c); return { x: c.pos.x + H.fx * (H.front - H.r * 0.5), z: c.pos.z + H.fz * (H.front - H.r * 0.5), r: H.r }; };
+G.bodyR = function (c) { return c.rig && c.rig.hitK ? G.hitCaps(c).r * 1.15 + 0.05 : (c.rig ? c.rig.radius * 0.8 : 0.5); };
+G.meleeReach = function (c) { return 0.55 + G.hitCaps(c).r * 0.9; };
+// достаёт ли по высоте: с земли не укусить того, кто висит над тобой в воздухе
+G.canReachY = function (a, e, extra) {
+  const ah = a.rig ? a.rig.height : 1, eh = e.rig ? e.rig.height : 1, x = extra || 0;
+  return e.pos.y <= a.pos.y + ah * 0.95 + 0.25 + x && e.pos.y + eh * 0.9 >= a.pos.y - 0.3 - x;
+};
+// ближайшие точки двух отрезков (для твёрдых тел)
+G.segClosest = function (ax, az, bx, bz, cx, cz, dx, dz) {
+  const ux = bx - ax, uz = bz - az, vx = dx - cx, vz = dz - cz, wx = ax - cx, wz = az - cz;
+  const a = ux * ux + uz * uz, b = ux * vx + uz * vz, c = vx * vx + vz * vz, d = ux * wx + uz * wz, e = vx * wx + vz * wz, D = a * c - b * b;
+  let s = 0, t = 0;
+  if (a < 1e-8 && c < 1e-8) { s = 0; t = 0; }
+  else if (a < 1e-8) { s = 0; t = G.clamp(e / c, 0, 1); }
+  else if (c < 1e-8) { t = 0; s = G.clamp(-d / a, 0, 1); }
+  else {
+    s = D > 1e-8 ? G.clamp((b * e - c * d) / D, 0, 1) : 0;
+    t = (b * s + e) / c;
+    if (t < 0) { t = 0; s = G.clamp(-d / a, 0, 1); } else if (t > 1) { t = 1; s = G.clamp((b - d) / a, 0, 1); }
+  }
+  return { px: ax + ux * s, pz: az + uz * s, qx: cx + vx * t, qz: cz + vz * t };
+};
 C.title = function () { return this.p.name + ' (' + this.p.speciesName + ')'; };
 C.isFriendly = function () { return this.isPlayer || (this.wild && this.wild.isFriend); };
 
@@ -171,14 +210,15 @@ C.meleeAttack = function (mult, wide) {
   this.attackT = 0.001;
   G.Audio.play('swing');
   const fwd = this.forward();
-  const range = 1.3 + this.rig.radius * 1.3;
+  const M = G.mouthAt(this), range = G.meleeReach(this) * (wide ? 1.25 : 1);
   const cosLim = wide ? -0.1 : 0.35;
   let hitAny = false;
   for (const e of this.enemies().concat(this.game.decoys.filter(d => d.owner !== this && !this.isFriendly()))) {
     const d = e.pos.clone().sub(this.pos); d.y = 0;
-    const dist = d.length() - (e.rig ? e.rig.radius : 0.5);
+    // по телу цели, а не по размаху её крыльев
+    const dist = Math.min(G.hitDist(e, M.x, M.z), G.hitDist(e, this.pos.x, this.pos.z) - G.hitCaps(this).r);
     if (dist > range) continue;
-    if (Math.abs(e.pos.y - this.pos.y) > 1.2 + this.rig.height * 0.6 + (e.rig ? e.rig.height * 0.6 : 0.5)) continue;
+    if (!G.canReachY(this, e)) continue;
     d.normalize();
     if (d.dot(fwd) < cosLim) continue;
     if (e.isDecoy) { e.life = 0; hitAny = true; continue; }
@@ -212,7 +252,7 @@ C.useAbility = function (id) {
   const game = this.game, fx = game.fx, P = a.p;
   const fwd = this.forward();
   const center = this.pos.clone().add(new THREE.Vector3(0, this.rig.height * 0.5, 0));
-  const enemiesNear = (rad, from) => this.enemies().filter(e => e.pos.distanceTo(from || this.pos) < rad + e.rig.radius);
+  const enemiesNear = (rad, from) => this.enemies().filter(e => e.pos.distanceTo(from || this.pos) < rad + G.hitCaps(e).r && (from || G.canReachY(this, e, 0.5)));
   G.Audio.play(a.kind === 'blink' || a.kind === 'shadowStep' ? 'blink' : a.kind === 'heal' ? 'heal' : a.id === 'roar' ? 'roar' : a.id === 'fire_breath' ? 'fire' : 'ability');
   if (a.kind === 'strike' || a.kind === 'drain') this.attackT = 0.001;
   this.playAct(G.ACT_BY_KIND[a.kind] === 'roar?' ? (a.id === 'roar' || a.id === 'sonic' ? 'roar' : a.id === 'quake' || a.id === 'stomp' ? 'stomp' : 'cast') : G.ACT_BY_KIND[a.kind] || 'cast');
@@ -248,10 +288,10 @@ C.useAbility = function (id) {
       break;
     case 'drain': {
       let dealt = 0;
-      const fwd2 = fwd, range = 1.6 + this.rig.radius * 1.3;
+      const fwd2 = fwd, M = G.mouthAt(this), range = G.meleeReach(this) * 1.2;
       this.enemies().forEach(e => {
         const d = e.pos.clone().sub(this.pos); d.y = 0;
-        if (d.length() - e.rig.radius > range || d.normalize().dot(fwd2) < 0.3) return;
+        if (G.hitDist(e, M.x, M.z) > range || d.normalize().dot(fwd2) < 0.3 || !G.canReachY(this, e)) return;
         dealt += e.damage(this.atk() * P.mult, this, { color: a.color, knock: 2 });
       });
       if (dealt > 0) { this.heal(dealt * P.heal); fx.burst(center, a.color, 14, 2); }
@@ -296,7 +336,7 @@ C.useAbility = function (id) {
       this.enemies().forEach(e => {
         const d = e.pos.clone().sub(this.pos); d.y = 0;
         const dist = d.length();
-        if (dist > P.range + e.rig.radius) return;
+        if (dist > P.range + G.hitCaps(e).r || !G.canReachY(this, e, 1.5)) return;
         if (d.normalize().dot(fwd) < 0.55) return;
         e.damage(this.atk() * P.dmg, this, { color: a.color, knock: P.status === 'knock' ? 7 : 2 });
         e.applyStatus(P.status, P.status === 'slow' ? 4 : 3, this);
@@ -404,19 +444,19 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   // дикие обходят деревья и камни заранее, а не упираются в них
   if (!this.isPlayer && !this.remote && !flying && (wantDir.x || wantDir.z)) this.steerAround(wantDir);
   // крутые склоны и скалы: с когтями-крючьями можно карабкаться, без них — только по тропе или на крыльях
-  this.climbing = false;
-  if (this.isPlayer && !flying && !water && this.pos.y - G.heightAt(this.pos.x, this.pos.z) < 0.6 && (wantDir.x || wantDir.z)) {
+  this.climbing = false; this.steepBlocked = false;
+  if (!this.remote && this.p.body !== 'fish' && !flying && !water && this.pos.y - G.heightAt(this.pos.x, this.pos.z) < 0.6 && (wantDir.x || wantDir.z)) {
     const wl = Math.hypot(wantDir.x, wantDir.z), ux = wantDir.x / wl, uz = wantDir.z / wl;
     const g = (G.heightAt(this.pos.x + ux * 0.6, this.pos.z + uz * 0.6) - G.heightAt(this.pos.x, this.pos.z)) / 0.6;
     const nx = this.pos.x + ux * 0.6, nz = this.pos.z + uz * 0.6;
     const onTrail = (G.LEDGES || []).some(L => G.dist2(nx, nz, L.x, L.z) < (L.step ? 3.4 : (L.r || 4) + 1.5)); // ступени тропы к уступам проходимы всегда
     if (Math.abs(g) > 1.6 && !onTrail) {
       if (G.canClimb(this)) {
-        this.climbing = true; sp *= 0.55;
-        if (!game.climbHint) { game.climbHint = true; game.ui.toast('Когти-крючья: ты карабкаешься по скале', 'info', 2.5); }
+        this.climbing = true; this.climbSlope = g; sp *= 0.55;
+        if (this.isPlayer && !game.climbHint) { game.climbHint = true; game.ui.toast('Когти-крючья: ты карабкаешься по скале', 'info', 2.5); }
       } else if (g > 0) {
-        wantDir = { x: 0, z: 0, y: wantDir.y }; this.vel.x *= 0.5; this.vel.z *= 0.5;
-        if ((game.steepHintT || 0) < game.time) { game.steepHintT = game.time + 20; game.ui.toast('Слишком круто. Обойди по тропе, взлети или выбери «когти-крючья» в конструкторе (Ступни)', 'warn', 3); }
+        wantDir = { x: 0, z: 0, y: wantDir.y }; this.vel.x *= 0.5; this.vel.z *= 0.5; this.steepBlocked = true;
+        if (this.isPlayer && (game.steepHintT || 0) < game.time) { game.steepHintT = game.time + 20; game.ui.toast('Слишком круто. Обойди по тропе, взлети или выбери «когти-крючья» в конструкторе (Ступни)', 'warn', 3); }
       }
     }
   }
@@ -431,7 +471,8 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   if (this.dashT > 0) this.dashT -= dt;
 
   // гравитация
-  const ground = G.Canopy ? G.Canopy.groundAt(this.pos.x, this.pos.z, this.pos.y) : G.heightAt(this.pos.x, this.pos.z);
+  const ground = Math.max(G.Canopy ? G.Canopy.groundAt(this.pos.x, this.pos.z, this.pos.y) : G.heightAt(this.pos.x, this.pos.z),
+    game.world.surfaceAt ? game.world.surfaceAt(this.pos.x, this.pos.z, this.pos.y, this.p.size * (this.gScale || 1)) : -1e9);   // камни, стены, колонны, брёвна
   // ныряльщики: под водой свободно плывут вверх, вниз и в любую сторону
   const swimmer = G.isSwimmer(this), top = G.swimTop(this);
   const diving = swimmer && !flying && ground < top - 0.3 && this.pos.y < G.WATER_Y - 0.1 && !(this.leapT > 0);
@@ -476,13 +517,13 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     if (wasAir && this._flewT > 0) { this.anim.land = Math.max(this.anim.land, 0.75); this._flewT = 0; G.wingDust(this, 12); }
     if (flying && this.isPlayer && wantDir.y < 0) this.endFlight();
   } else this.onGround = this.pos.y - fl < 0.05;
-  if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, this.rig.radius * 0.8, this.p.size);
+  if (!(flying && this.pos.y - ground > 6)) game.world.collide(this.pos, G.bodyR(this), this.p.size);
   if (G.Canopy) G.Canopy.collide(this);
   }
 
   // поворот по движению
   const hs = Math.hypot(this.vel.x, this.vel.z);
-  this.moveAmount = pinned ? (this.heldBy ? 0.7 : 0.2) : G.clamp(hs / Math.max(1, this.speed()), 0, 1.3);
+  this.moveAmount = pinned ? (this.heldBy ? 0.7 : 0.2) : this.treeClimb ? G.clamp(Math.abs(this.vel.y) / 2.4, 0, 1) : G.clamp(hs / Math.max(1, this.speed()), 0, 1.3);
   if (hs > 0.3 && this.status.stun <= 0 && (!this.faceLock || this.faceLock <= 0)) {
     const want = Math.atan2(this.vel.x, this.vel.z);
     // шагом поворачивает круто, на бегу и в полёте — широкой дугой
@@ -497,7 +538,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
 
   // анимация
   this.anim.time += dt;
-  this.anim.phase += dt * (4 + this.speed() * 1.1) * this.moveAmount / Math.max(0.6, Math.sqrt(this.p.size));
+  this.anim.phase += dt * (4 + this.speed() * 1.1) * this.moveAmount / Math.max(0.6, Math.sqrt(this.p.size)) * (this.treeClimb || this.climbing ? 0.6 : 1);
   // оглядывание: застенчивые и любопытные крутят головой
   this.anim.lookT -= dt;
   if (this.anim.lookT <= 0) {
@@ -531,12 +572,12 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   G.animateRig(this.rig, {
     phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
     style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
-    air: !this.onGround && !this.diving && !this.treeClimb, glide: flying && !(hs < 2.6 || this.landing) && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, hover: flying && !this.onGround && (hs < 2.6 || !!this.landing), landing: this.landK || 0, climb: !!this.treeClimb, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
+    air: !this.onGround && !this.diving && !this.treeClimb, glide: flying && !(hs < 2.6 || this.landing) && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, hover: flying && !this.onGround && (hs < 2.6 || !!this.landing), landing: this.landK || 0, climb: this.treeClimb ? 2 : this.climbing ? 1 : 0, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
     act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0 || !!this.resting,
     happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
     mood: this.status.fear > 0 || (W && W.state === 'flee') ? 'scared' : alert ? 'angry' : 'calm',
-    spread: this.isPlayer && !this.wingsFolded, wingStretch: this.isPlayer && this.wingStretch,
+    spread: this.isPlayer && !this.wingsFolded && !this.treeClimb && !this.climbing, wingStretch: this.isPlayer && this.wingStretch,
     wingHurt: this.injury && this.injury.type === 'wing' ? (this.injury.side || 1) : 0, legHurt: this.injury && this.injury.type === 'leg' ? (this.injury.leg || 0) : -1, sprint: this.sprintWant && !this.exhausted && this.stam > 0,
   }, dt);
   G.wingFx(this);
@@ -551,7 +592,11 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   this.rig.group.rotation.y = this.yaw;
   if (G.Meta) G.Meta.limp(this);
   // под водой тело наклоняется по направлению плавания
-  const wantPitch = this.diving ? -G.clamp(Math.atan2(this.vel.y, Math.max(1, Math.hypot(this.vel.x, this.vel.z))), -0.9, 0.9) : 0;
+  // лазание: по стволу тело почти вертикально, по скале наклонено вдоль склона
+  this._clP = G.damp(this._clP || 0, this.treeClimb ? 1 : 0, 6, dt);
+  const wantPitch = this.diving ? -G.clamp(Math.atan2(this.vel.y, Math.max(1, Math.hypot(this.vel.x, this.vel.z))), -0.9, 0.9)
+    : this.treeClimb ? -1.2 : this.climbing ? -G.clamp(Math.atan(this.climbSlope || 0) * 0.55, -0.6, 0.6) : 0;
+  if (this._clP > 0.01) { const f = G.hitCaps(this).r * 0.3 * this._clP; this.rig.group.position.x += Math.sin(this.yaw) * f; this.rig.group.position.z += Math.cos(this.yaw) * f; }
   if (wantPitch || this.rig.group.rotation.x) { this.rig.group.rotation.order = 'YXZ'; this.rig.group.rotation.x = G.damp(this.rig.group.rotation.x, wantPitch, 5, dt); }
   if (this.status.stun > 0 && !this._stars) { this._stars = true; game.fx.stars(this, this.status.stun); }
   if (this.status.stun <= 0) this._stars = false;
@@ -595,6 +640,7 @@ C.updateWild = function (dt) {
   };
   const away = (tx, tz) => { const dx = this.pos.x - tx, dz = this.pos.z - tz, d = Math.hypot(dx, dz) || 1; dir = { x: dx / d, z: dz / d }; };
   this.crouch = false; this.resting = false;
+  if (this.steepBlocked && w.state === 'wander') w.wanderTo = null;   // упёрся в кручу — идёт в другую сторону
   switch (w.state) {
     case 'wander':
       if (!w.wanderTo || G.dist2(this.pos.x, this.pos.z, w.wanderTo.x, w.wanderTo.z) < 1.5) {
@@ -656,9 +702,14 @@ C.updateWild = function (dt) {
     case 'attack': {
       const t = w.target;
       if (!t || t.dead) { w.state = 'wander'; break; }
-      const reach = 1.1 + this.rig.radius * 1.3 + t.rig.radius;
       const d = G.dist2(this.pos.x, this.pos.z, t.pos.x, t.pos.z);
-      if (d > reach * 0.85) towards(t.pos.x, t.pos.z, reach * 0.8);
+      const M = G.mouthAt(this), gap = G.hitDist(t, M.x, M.z), reach = G.meleeReach(this);
+      // цель высоко (в воздухе, на скале, на дереве) и туда не забраться: ждёт внизу, потом бросает
+      const high = !(this.buff.fly > 0) && !G.canReachY(this, t);
+      w.outT = high || this.steepBlocked ? (w.outT || 0) + dt : 0;
+      if (w.outT > 6) { w.state = 'wander'; w.target = null; w.hostile = false; w.outT = 0; break; }
+      if (high) { if (d < 2.5 + this.rig.radius) away(t.pos.x, t.pos.z); else if (d > 5 + this.rig.radius) towards(t.pos.x, t.pos.z); this.faceTo(t.pos, dt); mul = 0.5; break; }
+      if (gap > reach * 0.75) towards(t.pos.x, t.pos.z, 0.3);
       else {
         this.faceTo(t.pos, dt);
         if (this.attackCd <= 0 && !this.windup) { this.windup = 0.4; this.attackT = 0.001; }
@@ -673,9 +724,11 @@ C.updateWild = function (dt) {
     case 'hunt': {
       const t = w.target;
       if (!t || t.dead) { w.state = 'wander'; break; }
-      towards(t.pos.x, t.pos.z, 1 + this.rig.radius + t.rig.radius);
+      const Mh = G.mouthAt(this), gapH = G.hitDist(t, Mh.x, Mh.z);
+      if (gapH > G.meleeReach(this) * 0.7) towards(t.pos.x, t.pos.z, 0.3);
       mul = 0.85;
-      if (G.dist2(this.pos.x, this.pos.z, t.pos.x, t.pos.z) < 1.6 + this.rig.radius + t.rig.radius && this.attackCd <= 0) {
+      if (!G.canReachY(this, t) && !(this.buff.fly > 0)) { w.outT = (w.outT || 0) + dt; if (w.outT > 6) { w.state = 'wander'; w.target = null; w.outT = 0; } break; }
+      if (gapH < G.meleeReach(this) && this.attackCd <= 0) {
         this.faceTo(t.pos, dt);
         this.attackCd = 1.3; this.attackT = 0.001;
         if (w.abilityT <= 0) this.aiAbility(['latch', 'grab', 'strike', 'drain']);

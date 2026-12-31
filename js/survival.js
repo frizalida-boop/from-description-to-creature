@@ -464,12 +464,12 @@ G.Carcass = {
 G.Grapple = {
   start(holder, a) {
     const game = holder.game, fwd = holder.forward();
-    const reach = 1.6 + holder.rig.radius * 1.4;
+    const reach = G.meleeReach(holder) * 1.3, M = G.mouthAt(holder);
     let best = null, bd = 1e9;
     for (const e of holder.enemies().concat(holder.isPlayer ? game.wilds.filter(w => !w.dead && !w.wild.isFriend) : [])) {
-      if (e.isDecoy || e.dead || e.heldBy || e.grip) continue;
+      if (e.isDecoy || e.dead || e.heldBy || e.grip || !G.canReachY(holder, e)) continue;
       const d = e.pos.clone().sub(holder.pos); d.y = 0;
-      const dist = d.length() - e.rig.radius;
+      const dist = G.hitDist(e, M.x, M.z);
       if (dist > reach || d.normalize().dot(fwd) < 0.2) continue;
       if (dist < bd) { bd = dist; best = e; }
     }

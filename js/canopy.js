@@ -21,6 +21,7 @@ G.Canopy = {
       const name = names[i % names.length], s = 0.85 + r() * 0.3, rot = r() * Math.PI * 2;
       const P = W.lib.get(name), y = G.heightAt(x, z);
       put(name, x, z, s, { rot });
+      const wc = W.colliders[W.colliders.length - 1]; if (wc && wc.x === x && wc.z === z) wc.canopy = true;   // ствол толкает Canopy.collide, сужаясь кверху
       const T = { x, z, y, r: (P.trunk ? P.trunk[0] : 3.4) * s, h: (P.trunk ? P.trunk[1] : 44) * s, name };
       this.trees.push(T);
       const c = Math.cos(rot), sn = Math.sin(rot);
@@ -35,9 +36,10 @@ G.Canopy = {
       const big = this.trees.reduce((a, b) => (b.h > a.h ? b : a));
       W.landmarks.push({ name: 'Дерево-великан', zone: 'canopy', x: big.x, z: big.z, r: 12 });
     }
-    // часть площадок занята гнёздами — там селятся летуны
-    this.perches.filter(p => p.h > 12).forEach((p, k) => {
-      if (k % 9 === 4) { put('nest', p.x, p.z, Math.min(1, p.r * 0.6), { y: p.y - 0.05, noCollide: true }); W.nests.push({ x: p.x, z: p.z, y: p.y, egg: null, tree: true }); }
+    // часть площадок занята гнёздами — там селятся летуны. Гнёзда у самого ствола: дальние площадки
+    // закрыты кронами, а к ближним можно и подлететь сбоку, и подняться по стволу когтями
+    this.perches.filter(p => p.h > 12 && Math.hypot(p.x - p.tree.x, p.z - p.tree.z) < p.tree.r + 2.4).forEach((p, k) => {
+      if (k % 3 === 1) { put('nest', p.x, p.z, Math.min(1, p.r * 0.6), { y: p.y - 0.05, noCollide: true }); W.nests.push({ x: p.x, z: p.z, y: p.y, egg: null, tree: true }); }
     });
   },
 
@@ -60,7 +62,7 @@ G.Canopy = {
   // стволы мешают на любой высоте (обычные препятствия выше 6 м летуну не мешают)
   collide(c) {
     if (!this.trees.length) return null;
-    const pos = c.pos, rad = c.rig.radius * 0.8;
+    const pos = c.pos, rad = G.bodyR(c);
     let hit = null;
     for (const T of this.trees) {
       if (pos.y > T.y + T.h) continue;
@@ -76,9 +78,9 @@ G.Canopy = {
     c.treeClimb = false;
     if (!this.trees.length || c.buff.fly > 0) return;
     if (!c.isPlayer && !(c.wild && c.wild.perch && c.pos.y < c.wild.perch.y + 0.2)) return;
-    const pos = c.pos, rad = c.rig.radius * 0.8;
+    const pos = c.pos, rad = G.bodyR(c);
     for (const T of this.trees) {
-      if (pos.y > T.y + T.h * 0.9 || pos.y < T.y - 1) continue;
+      if (pos.y > T.y + T.h * 0.9 || pos.y < T.y - 4) continue;
       const tr = T.r * Math.max(0.35, 1 - (pos.y - T.y) / (T.h * 1.25)) + 0.1;
       const dx = pos.x - T.x, dz = pos.z - T.z, d = Math.hypot(dx, dz);
       if (d > tr + rad + 0.35) continue;

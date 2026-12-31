@@ -440,6 +440,7 @@ G.buildModelFromParts = function (p) {
   rig.height = size.y;
   rig.radius = Math.max(size.x, size.z) * 0.42;
   rig.eyeH = size.y / p.size * 0.85;
+  G.bodyHitK(rig, scaleG, group);
   rig.baseBodyY = bodyG.position.y;
   rig.baseHead = headG.position.clone();
   return rig;
@@ -634,9 +635,19 @@ G._wingSkinCache = {};
 G.ARM_WINGS = { armfeather: 'bird', armweb: 'membrane' };
 // Новые ноги без своей ступни: какая ступня у них по умолчанию.
 // Лазать по скалам умеют существа с когтями-крючьями (и насекомые).
+// Размер тела без крыльев и хвоста — по нему хитбокс и столкновения существ.
+G.bodyHitK = function (rig, root, group) {
+  const skip = new Set();
+  (rig.wings || []).concat(rig.tails || []).forEach(o => o && o.traverse && o.traverse(x => skip.add(x)));
+  const b = new THREE.Box3(), t = new THREE.Box3();
+  root.traverse(o => { if (!o.isMesh || skip.has(o) || !o.visible) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); t.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); b.union(t); });
+  if (b.isEmpty() || !rig.radius) return;
+  const s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+  rig.hitK = { w: Math.max(s.x * 0.5, s.y * 0.32) / rig.radius, l: s.z * 0.5 * 0.85 / rig.radius, z: (c.z - group.position.z) / rig.radius };
+};
 G.canClimb = function (c) { if (c.canTreeClimb) return true; const s = c.p.parts3d; if (!s) return false; const f = s.feet || G.LEG_FOOT[s.leg]; return f === 'climbclaws' || f === 'hook'; };
 G.RUDDER_TAILS = { crescent: 1, spade: 1 };
-G.LEG_FOOT = { animalpaw: 'paws', animalhoof: 'hooves', bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
+G.LEG_FOOT = { animalpaw: 'paws', animalhoof: 'hooves', animalcat: 'paws', animalbear: 'paws', animaldeer: 'hooves', animaldragon: 'dragonclaw', animalgoat: 'hooves', bigcat: 'paws', canid: 'paws', horse: 'hooves', dragonleg: 'dragonclaw', frog: 'pads', raptorleg: 'talons', insectleg: 'hook', bear: 'paws', moonleg: 'moonfoot' };
 // Складка кожи между рукой с крылом и боком тела: держит крыло соединённым с телом и на земле, и в полёте.
 G.ARM_FLANK_EDGE = { bird: [[0, 0.02, -0.04], [0, -0.04, -0.3], [0, -0.22, -0.42], [0, -0.42, -0.48]], membrane: [[0, 0.02, -0.04], [0, 0, -0.44], [0, -0.2, -0.56], [0, -0.42, -0.6]] };
 G.updateArmFlank = function (w) {

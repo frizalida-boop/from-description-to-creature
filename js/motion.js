@@ -47,6 +47,8 @@ G.Motion = {
       });
       for (const a of rig.arms) if (!st.wingLimb.has(a.pivot)) a.pivot.rotation.x = a.pivot.rotation.x * (1 - A) + (0.9 * (1 - lnd) - 0.5 * lnd) * A;
     } else if (st.legS) rig.legs.forEach((L, i) => { L.pivot.scale.y = st.legS[i]; });
+    // ---------- лазание: лапы по очереди перехватывают ствол или скалу
+    this.climb(rig, s, dt, st, A);
     // ---------- хромота: больная лапа почти не встаёт на землю
     this.limp(rig, s, dt, st, A);
     // ---------- суставы ног: колено и голеностоп
@@ -62,6 +64,31 @@ G.Motion = {
   // Хромота как у живых: больная лапа делает короткий осторожный шаг и почти не касается земли, в покое поджата;
   // когда на неё всё же приходится вес — голова вскидывается (передняя лапа) или таз подскакивает (задняя),
   // тело кренится на здоровую сторону.
+  // Лазание когтями: тело прижато к стволу или склону, передние лапы тянутся вверх и цепляются,
+  // задние толкают; по диагонали, как у кошки на дереве. Голова приподнята — смотрит, куда лезть.
+  climb(rig, s, dt, st, A) {
+    const tree = s.climb === 2;
+    st.clm = (st.clm || 0) + ((s.climb ? 1 : 0) - (st.clm || 0)) * (1 - Math.exp(-6 * dt));
+    st.clmT = tree ? 1 : s.climb ? 0 : st.clmT || 0;
+    const K = st.clm * (1 - A); st.climbK = K;
+    if (K < 0.01) return;
+    const SM = G.STYLE_MOD[s.style] || {}, ph = (s.phase || 0) * (SM.freq || 1), mv = G.clamp(s.move || 0, 0, 1), T = st.clmT;
+    const biped = rig.body === 'biped' || rig.body === 'bird';
+    rig.legs.forEach(L => {
+      if (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) return;
+      const front = !biped && L.pivot.parent.position.z > st.zMid;
+      const sw = Math.sin(ph + L.phase) * (0.2 + 0.5 * mv);
+      const tg = biped ? -0.7 * T - 0.2 + sw : front ? -(0.5 + 0.75 * T) + sw : -(0.15 + 0.3 * T) + sw * 0.8;
+      L.pivot.rotation.x = L.pivot.rotation.x * (1 - K) + tg * K;
+      L.pivot.rotation.z = L.pivot.rotation.z * (1 - K) + (L.pivot.parent.position.x < 0 ? -1 : 1) * 0.22 * T * K;   // лапы в обхват ствола
+    });
+    for (const a of rig.arms || []) if (!st.wingLimb.has(a.pivot)) a.pivot.rotation.x = a.pivot.rotation.x * (1 - K) + (-1.9 * T - 0.6 + Math.sin(ph + (a.pivot.parent.position.x < 0 ? 0 : Math.PI)) * 0.45 * (0.3 + mv)) * K;
+    const b = rig.bodyG, h = rig.headG;
+    b.rotation.z += Math.sin(ph) * 0.07 * K * (0.3 + mv);
+    b.rotation.y += Math.sin(ph + 0.8) * 0.05 * K * mv;
+    if (h) h.rotation.x += 0.5 * T * K - 0.15 * (1 - T) * K;   // по стволу тело вертикально — голова отогнута назад, смотрит вверх
+  },
+
   limp(rig, s, dt, st, A) {
     const legs = rig.legs.filter(L => !L.insect && !L.tentacle && !st.wingLimb.has(L.pivot));
     const want = s.legHurt >= 0 && legs.length && !s.fly && !s.swim ? legs[s.legHurt % legs.length] : null;
@@ -119,7 +146,7 @@ G.Motion = {
   // Суставы ног берутся из формы самой детали (как она построена в Blender): точка, где нога выгибается вперёд
   // (колено/скакательный сустав сверху), и где выгибается назад. dir +1 — сустав смотрит вперёд, −1 — назад.
   // Сгиб сустава на угол f поворачивает всё ниже него на dir·f (положительное — назад).
-  LEG_JOINTS: {"animalpaw_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalpaw_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animalhoof_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalhoof_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"slender":[[-0.42,0.05,1],[-0.72,-0.06,-1]],"pillar":[[-0.45,0.02,1]],"hoof":[[-0.4,0.03,1],[-0.72,-0.04,-1]],"clawed":[[-0.4,0.08,1],[-0.85,0,-1]],"avian":[[-0.45,-0.06,-1]],"humanoid":[[-0.48,0.03,1]],"webbed":[[-0.45,0.05,1]],"talon":[[-0.35,-0.06,-1],[-0.7,0.06,1]],"shaggy":[[-0.45,0.03,1]],"spiked":[[-0.42,0.06,1]],"stilt":[[-0.5,-0.04,-1]],"clawfoot":[[-0.45,0.06,1],[-0.85,-0.04,-1]],"bigcat":[[-0.3,0.07,1],[-0.74,-0.06,-1]],"canid":[[-0.36,0.06,1],[-0.74,-0.06,-1]],"horse":[[-0.16,0.02,1],[-0.46,-0.01,-1]],"dragonleg":[[-0.4,0.09,1],[-0.78,-0.04,-1]],"frog":[[-0.34,0.2,1],[-0.9,-0.06,-1]],"raptorleg":[[-0.36,0.03,1],[-0.66,-0.04,-1]],"bear":[[-0.45,0.04,1],[-0.7,0,-1]],"moonleg":[[-0.36,0.08,1],[-0.66,-0.04,-1]]},
+  LEG_JOINTS: {"animalcat_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalcat_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animalbear_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalbear_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animaldeer_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animaldeer_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animaldragon_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animaldragon_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animalgoat_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalgoat_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animalpaw_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalpaw_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"animalhoof_f":[[-0.36,-0.1,-1],[-0.82,0,1]],"animalhoof_h":[[-0.36,0.12,1],[-0.66,-0.12,-1]],"slender":[[-0.42,0.05,1],[-0.72,-0.06,-1]],"pillar":[[-0.45,0.02,1]],"hoof":[[-0.4,0.03,1],[-0.72,-0.04,-1]],"clawed":[[-0.4,0.08,1],[-0.85,0,-1]],"avian":[[-0.45,-0.06,-1]],"humanoid":[[-0.48,0.03,1]],"webbed":[[-0.45,0.05,1]],"talon":[[-0.35,-0.06,-1],[-0.7,0.06,1]],"shaggy":[[-0.45,0.03,1]],"spiked":[[-0.42,0.06,1]],"stilt":[[-0.5,-0.04,-1]],"clawfoot":[[-0.45,0.06,1],[-0.85,-0.04,-1]],"bigcat":[[-0.3,0.07,1],[-0.74,-0.06,-1]],"canid":[[-0.36,0.06,1],[-0.74,-0.06,-1]],"horse":[[-0.16,0.02,1],[-0.46,-0.01,-1]],"dragonleg":[[-0.4,0.09,1],[-0.78,-0.04,-1]],"frog":[[-0.34,0.2,1],[-0.9,-0.06,-1]],"raptorleg":[[-0.36,0.03,1],[-0.66,-0.04,-1]],"bear":[[-0.45,0.04,1],[-0.7,0,-1]],"moonleg":[[-0.36,0.08,1],[-0.66,-0.04,-1]]},
   joints(rig, s, dt, st, A, hov, lnd) {
     if (!rig.legs.length || rig.body === 'fish' || rig.body === 'insect') return;
     if (!st.jl) st.jl = rig.legs.map(L => (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) ? null : this.prepLeg(rig, L));
@@ -154,6 +181,7 @@ G.Motion = {
           ang = ang * (1 - A) + air * A;
         }
         if (st.limpL === L && st.limpLift) ang += (j.d || 1) * (lower ? 0.9 : 0.45) * st.limpLift;   // больная лапа поджата
+        if (st.climbK > 0.01) ang = ang * (1 - st.climbK) + (j.d || 1) * (lower ? 0.85 : 0.55) * (0.5 + 0.5 * lift + 0.3 * (1 - mv)) * st.climbK;   // согнуты, цепляются
         j.a += (ang - j.a) * (1 - Math.exp(-14 * dt));
       });
       if (near) this.bendLeg(J);

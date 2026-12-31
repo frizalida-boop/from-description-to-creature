@@ -28,7 +28,7 @@ G.PART_NAMES = {
   bee: 'пчелиные', moth: 'мотылька', fly: 'мушиные', lacewing: 'златоглазки', crystal: 'кристальные',
   leonine: 'львиная', basilisk: 'василиск', griffin: 'грифон', kirin: 'цилинь', frilled: 'с воротником', crested: 'с гребнем', horncrown: 'корона рогов', multieye: 'многоглазая',
   // ноги, руки
-  animalpaw: 'звериные с лапами (как у NPC)', animalhoof: 'звериные с копытами (как у NPC)', bigcat: 'большой кошки', canid: 'волчьи', horse: 'конские', dragonleg: 'тяжёлые драконьи', frog: 'лягушачьи', raptorleg: 'хищной птицы', insectleg: 'насекомого', bear: 'медвежьи',
+  animalpaw: 'звериные с лапами (как у NPC)', animalhoof: 'звериные с копытами (как у NPC)', animalcat: 'кошачьи, тонкие и гибкие', animalbear: 'медвежьи, мощные и мохнатые', animaldeer: 'оленьи, длинные с копытцами', animaldragon: 'драконьи, с шипами и когтями', animalgoat: 'козьи, крепкие, с шерстью', bigcat: 'большой кошки', canid: 'волчьи', horse: 'конские', dragonleg: 'тяжёлые драконьи', frog: 'лягушачьи', raptorleg: 'хищной птицы', insectleg: 'насекомого', bear: 'медвежьи',
   paws: 'лапы с подушечками', talons: 'когти-хваталки', hooves: 'копыта', pads: 'перепончатые пальцы', dragonclaw: 'драконьи когти', hook: 'крючок насекомого', climbclaws: 'когти-крючья (лазать по скалам)', plumewyrm: 'пернатый змей', plumecrest: 'пернатый гребень', moonblade_dark: 'лунный клинок, тёмный', moonblade_pale: 'лунный клинок, светлый', bladehorn: 'рога-клинки', crescent: 'с серпом на конце', moonwing: 'лунного клинка', moonleg: 'лунного клинка', moonfoot: 'цепкие лапы лунного клинка', plumed: 'с перьями',
   arthropod: 'членистые', clawed: 'с когтями', hoof: 'копыта', humanoid: 'как у человека', pillar: 'столбы', tentacle: 'щупальца', brute: 'мощные', pectoral: 'грудные',
 };

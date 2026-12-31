@@ -709,6 +709,34 @@ GP.loop = function (t) {
   G.Input.endFrame();
 };
 
+// Твёрдые тела: существа упираются друг в друга, а не проходят насквозь. Тяжёлый толкает лёгкого.
+GP.solidBodies = function () {
+  const pl = this.player, L = this._solid || (this._solid = []);
+  L.length = 0;
+  if (pl && !pl.dead) L.push(pl);
+  for (const w of this.wilds) if (!w.dead && w.rig && w.rig.group.visible && Math.abs(w.pos.x - pl.pos.x) < 60 && Math.abs(w.pos.z - pl.pos.z) < 60) L.push(w);
+  const caps = L.map(c => G.hitCaps(c));
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const a = L[i], b = L[j];
+    if ((a.heldBy && a.heldBy === b) || (b.heldBy && b.heldBy === a) || (a.grip && a.grip.target === b) || (b.grip && b.grip.target === a)) continue;
+    const A = caps[i], B = caps[j], R = A.r + B.r + Math.hypot(A.bx - A.ax, A.bz - A.az) * 0.5 + Math.hypot(B.bx - B.ax, B.bz - B.az) * 0.5;
+    if (Math.abs(a.pos.x - b.pos.x) > R || Math.abs(a.pos.z - b.pos.z) > R) continue;
+    if (a.pos.y > b.pos.y + b.rig.height * 0.8 || b.pos.y > a.pos.y + a.rig.height * 0.8) continue;   // один над другим
+    const q = G.segClosest(A.ax, A.az, A.bx, A.bz, B.ax, B.az, B.bx, B.bz);
+    let nx = q.px - q.qx, nz = q.pz - q.qz, d = Math.hypot(nx, nz);
+    const min = A.r + B.r;
+    if (d >= min) continue;
+    if (d < 1e-4) { nx = a.pos.x - b.pos.x; nz = a.pos.z - b.pos.z; d = Math.hypot(nx, nz); if (d < 1e-4) { nx = 1; nz = 0; d = 1; } const k = 1 / d; nx *= k; nz *= k; d = 0; }
+    else { nx /= d; nz /= d; }
+    const ma = a.remote ? 1e6 : Math.pow(a.p.size * (a.gScale || 1), 3), mb = b.remote ? 1e6 : Math.pow(b.p.size * (b.gScale || 1), 3);
+    const push = min - d, wa = mb / (ma + mb);
+    a.pos.x += nx * push * wa; a.pos.z += nz * push * wa; b.pos.x -= nx * push * (1 - wa); b.pos.z -= nz * push * (1 - wa);
+    // гасим скорость навстречу друг другу
+    const rv = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz;
+    if (rv < 0) { a.vel.x -= nx * rv * wa; a.vel.z -= nz * rv * wa; b.vel.x += nx * rv * (1 - wa); b.vel.z += nz * rv * (1 - wa); }
+  }
+};
+
 GP.step = function (dt) {
   this.time += dt;
   const I = G.Input;
@@ -722,6 +750,7 @@ GP.step = function (dt) {
     // далёкие существа думают реже (их не видно в тумане)
     if (far) { w.farT = (w.farT || 0) + dt; if (w.farT < 0.25) continue; w.updateWild(w.farT); w.farT = 0; } else w.updateWild(dt);
   }
+  this.solidBodies();
   // пассивный рост дружбы: спокойно стоим рядом и не нападаем
   const pl = this.player;
   for (const w of this.wilds) {
