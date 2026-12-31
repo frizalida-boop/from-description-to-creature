@@ -143,7 +143,7 @@ G.Assets = {
       }
       return best;
     };
-    const P = p.parts, body = pick('body_' + p.body), plume = body === 'plumewyrm', wyv = body === 'wyvernbody';
+    const P = p.parts, body = pick('body_' + p.body), plume = body === 'plumewyrm', wyv = body === 'wyvernbody' || body === 'wyvernplume';
     return {
       npc: this.npcReady ? pick('npc', true) : null,
       body,
@@ -151,7 +151,7 @@ G.Assets = {
       ears: P.ears !== 'none' ? pick('ears', true) : null,
       horns: P.horns !== 'none' ? pick('horns', true) : null,
       tail: P.tail !== 'none' ? (plume && !(wish && wish.tail) ? 'plumewyrm' : pick('tail', true)) : null,
-      wings: P.wings || wyv ? (plume && !(wish && wish.wings) ? 'armfeather' : wyv && !(wish && G.ARM_WINGS[wish.wings]) ? 'armweb' : pick('wings', true)) : null,
+      wings: P.wings || wyv ? (plume && !(wish && wish.wings) ? 'armfeather' : wyv && !(wish && G.WING_JOINTS[wish.wings]) ? (body === 'wyvernplume' ? 'eagle' : 'wyvern') : pick('wings', true)) : null,
       leg: pick('leg', true), arm: pick('arm', true), fin: pick('fin', true),
     };
   },
@@ -384,10 +384,15 @@ G.buildModelFromParts = function (p) {
   // звериные ноги (как у NPC): у передних локоть и запястье, у задних колено и скакательный сустав — разные детали
   const legKeys = Object.keys(bs).filter(k => /^leg_\d+$/.test(k)), lzs = legKeys.map(k => bs[k].position.z), lzMid = lzs.length ? (Math.max(...lzs) + Math.min(...lzs)) / 2 : 0;
   const hindLeg = get('leg', sel.leg && sel.leg + '_h');
+  // тело виверны: передних ног нет — на земле она опирается на сложенные крылья; задние ноги мощные
+  const wyv = !!(sel && /^wyvern(body|plume)$/.test(sel.body));
+  rig.wyvern = wyv;
   legKeys.sort().forEach((k) => {
     if (!leg) return;
     const isFront = p.body !== 'biped' && bs[k].position.z > lzMid;
+    if (wyv && isFront) return;
     const piv = at(body, bs[k]), lg = cloneOf(hindLeg && !isFront ? hindLeg : leg); piv.add(lg);
+    if (wyv) { lg.scale.x *= 1.6; lg.scale.z *= 1.45; }
     // ступня: выбранная в конструкторе или своя для этого типа ног; у старых ног прячем их собственную
     const fid = sel.feet || G.LEG_FOOT[sel.leg], feet = fid && get('feet', fid), fs = feet && socks(lg).foot;
     if (fs) {
@@ -415,7 +420,11 @@ G.buildModelFromParts = function (p) {
   if (tail && bs.tail) { const piv = at(body, bs.tail); G.snapToSurface(piv.parent, body, bodyMeshes, 0.05); piv.add(cloneOf(tail)); rig.tails.push(piv); rig.rudder = !!G.RUDDER_TAILS[sel.tail]; }
   // хвост-руль: лезвие на конце хвоста помогает поворачивать и держать равновесие в полёте
   const wings = get('wings', sel.wings);
-  if (wings && G.ARM_WINGS[sel.wings]) {
+  if (wings && wyv && bs.wings) {
+    // крылья виверны растут из плеч на месте передних лап
+    const fk = legKeys.filter(k => bs[k].position.z > lzMid)[0], fs = fk ? bs[fk].position : bs.wings.position;
+    [-1, 1].forEach(s => { const piv = at(body, bs.wings); piv.parent.position.set(s * Math.abs(fs.x) * 0.55, bs.wings.position.y - 0.04, fs.z + 0.02); const w = cloneOf(wings); w.scale.multiplyScalar(G.WING_JOINTS[sel.wings] && G.WING_JOINTS[sel.wings].kind === 'bird' ? 1 : 1.5); if (s < 0) w.scale.x *= -1; piv.add(w); piv.userData.side = s; piv.userData.sizeK = p.size; piv.userData.wid = sel.wings; piv.userData.wyv = true; G.skinBoltWing(piv, sel.wings); rig.wings.push(piv); });
+  } else if (wings && G.ARM_WINGS[sel.wings]) {
     // крылья на руках: растут вдоль рук (или передних лап) и двигаются вместе с ними
     const limbs = rig.arms.length ? rig.arms.map(a => a.pivot) : rig.legs.filter(l => !l.insect && !l.tentacle).map(l => l.pivot).sort((a, b) => b.parent.position.z - a.parent.position.z).slice(0, 2);
     const zs = rig.legs.map(l => l.pivot.parent.position.z), flankLen = zs.length > 1 ? Math.max(0.4, Math.max(...zs) - Math.min(...zs)) * 0.8 : 0.6;
@@ -791,7 +800,10 @@ G.WING_FOLD = {
 };
 // Крылья, которые складываются не до конца (свободно, видна форма крыла).
 G.LOOSE_WINGS = new Set(['angel', 'peacock', 'tattered', 'ghost', 'moonwing', 'pterosaur']);
+// виверна стоит на сгибах крыльев: перепонка — кисть с пальцами вверх-назад, перья — сложенное крыло лежит на запястье
+G.WYV_STANCE = { membrane: { S: [0.9, 0.5, -1.42], E: [0, -1.55, 0], W: [0, 4.0, 0.25] }, bird: { S: [0.08, 0.3, -1.55], E: [0, -1.3, 0], W: [0, 2.8, 0] } };
 G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
+  const WYV = G.WYV_STANCE[kind === 'bird' || kind === 'birdNpc' ? 'bird' : 'membrane'];
   const bird = kind === 'bird' || kind === 'birdNpc', F = G.WING_FOLD[kind];
   const flying = s.fly, airborne = s.air || s.fly;
   const T = { S: [0, 0, 0], E: [0, 0, 0], W: [0, 0, 0], A: [0, 0, 0], B: [0, 0, 0] };
@@ -879,16 +891,27 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
       // долгое нажатие Z: потянуться, крылья вверх и в стороны
       set('S', 0.15, -0.35, 1.0 + Math.sin(t * 3) * 0.08); set('E', 0, 0.1, 0.05); set('W', 0, 0.05, 0.1); set('A', bird ? 0.3 : 0, bird ? -0.2 : 0, bird ? 0.25 : 0); set('B', 0, 0, 0);
       rate = 5;
-    } else if (s.spread && !shakeOn) {
+    } else if (s.spread && !shakeOn && !s.wyvern) {
       // раскрытые крылья на земле: держит их приподнятыми, чуть покачивая
       set('S', 0.08, 0.05, 0.3 + breathe * 1.5 + (s.alert ? 0.15 : 0)); set('E', 0, 0.02, -0.03); set('W', 0, 0.08, -0.04 + breathe);
       set('A', bird ? 0.12 : 0, 0, bird ? 0.08 : 0); set('B', 0, 0, 0);
       rate = 5;
-    } else if (s.alert || shakeOn) {
+    } else if ((s.alert || shakeOn) && !s.wyvern) {
       // насторожен, зол или отряхивается: крылья приоткрыты
       const k = shakeOn ? 0.45 : 0.35;
       lerpF(k, 'S', 0.1, -0.1, 0.55 + shake + breathe); lerpF(k, 'E', 0, -0.2, 0); lerpF(k, 'W', 0, 0.3, 0); lerpF(k, 'A', 0, 0, 0); lerpF(k, 'B', 0, 0, 0);
       rate = shakeOn ? 25 : 8;
+    } else if (s.wyvern) {
+      // виверна: стоит на сгибах сложенных крыльев, как на передних лапах. Плечо опускает руку вниз,
+      // локоть выносит предплечье вперёд к земле, кисть с пальцами сложена вверх-назад вдоль руки.
+      // Шаг: крыло отрывается, выносится вперёд и опирается снова, в противофазе с задней ногой той же стороны.
+      const mv = Math.min(1, s.move || 0), ph = (s.phase || 0) + (sd > 0 ? 0 : Math.PI);
+      const lift = Math.max(0, Math.sin(ph)) * mv, swing = Math.cos(ph) * mv;
+      const shift = Math.sin(t * 0.45 + sd) * 0.04 * (1 - mv);         // в покое переносит вес с крыла на крыло
+      set('S', WYV.S[0], WYV.S[1] + 0.35 * swing, WYV.S[2] + 0.28 * lift + breathe + shift);
+      set('E', WYV.E[0], WYV.E[1] - 0.3 * lift, WYV.E[2]); set('W', WYV.W[0], WYV.W[1], WYV.W[2]);
+      set('A', F.A[0], F.A[1], F.A[2]); set('B', F.B[0], F.B[1], F.B[2]);
+      rate = mv > 0.1 ? 14 : 6;
     } else {
       restFold = true;
       set('S', F.S[0], F.S[1] - stretch * 1.1, F.S[2] + breathe + stretch * 0.9);
@@ -994,7 +1017,7 @@ G.wingFx = function (c) {
 G.animBoltWing = function (w, s, t, dt, body) {
   const sd = w.userData.side, st = w.userData.ws || (w.userData.ws = { fo: 1, fp: 0, bs: w.scale.x });
   if (w.userData.wb) {
-    s.wingWalk = body === 'quadruped'; st.loose = G.LOOSE_WINGS.has(w.userData.wid);
+    s.wingWalk = body === 'quadruped'; s.wyvern = !!w.userData.wyv; st.loose = G.LOOSE_WINGS.has(w.userData.wid) && !s.wyvern;
     const P = G.wingPose(st, s, t, dt, w.userData.wb.kind, sd, (w.userData.sizeK || 1) / (w.userData.wb.freq * w.userData.wb.freq));
     G.applyWingBones(w.userData.wb, P);
     w.userData.wb.A.scale.setScalar(s.wingHurt === sd && w.userData.wb.kind === 'bird' ? 0.55 : 1);
