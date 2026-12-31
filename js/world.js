@@ -477,7 +477,11 @@ G.World = function (scene, quality) {
     // на камни, стены, колонны, брёвна и шляпки грибов можно запрыгнуть и встать
     const top = G.STANDABLE.test(name) && P.height ? y + P.height * s * (/mushroom/.test(name) ? 1 : 0.92) : null;
     const capR = /mushroom/.test(name) ? 2.2 : 1;
-    if (P.collide && !(extra && extra.noCollide)) this.addCollider(x, z, P.collide * s, (P.camR || 0) * s, top, capR);
+    if (P.collide && !(extra && extra.noCollide)) {
+      this.addCollider(x, z, P.collide * s, (P.camR || 0) * s, top, capR);
+      // обычные деревья: по стволу могут влезть древолазы (до кроны)
+      if (/oak|pine|palm|swamp_tree|deadtree|fruit_tree/.test(name)) this.colliders[this.colliders.length - 1].tree = { y, h: (P.height || 8) * s };
+    }
   };
   const free = (x, z, rad) => { const cx = Math.floor(x / 8), cz = Math.floor(z / 8); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const a = this.grid.get((cx + i) + ',' + (cz + j)); if (a) for (const c of a) if (Math.hypot(c.x - x, c.z - z) < c.r + rad) return false; } return true; };
   const dry = (x, z, m) => G.heightAt(x, z) > G.WATER_Y + (m == null ? 0.4 : m);

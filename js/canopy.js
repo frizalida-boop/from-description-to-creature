@@ -74,14 +74,28 @@ G.Canopy = {
   },
 
   // лазание по стволу: с когтями-крючьями, упираясь в ствол, ползёшь вверх; без движения — держишься
+  // обычные деревья рядом (кроме великанов) — как стволы для лазания
+  smallTrees(c) {
+    const W = c.game && c.game.world, out = [];
+    if (!W || !W.grid) return out;
+    const cx = Math.floor(c.pos.x / 8), cz = Math.floor(c.pos.z / 8);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const a = W.grid.get((cx + i) + ',' + (cz + j)); if (a) for (const k of a) if (k.tree && !k.canopy) out.push(k.T || (k.T = { x: k.x, z: k.z, y: k.tree.y, r: k.r, h: k.tree.h, small: true })); }
+    return out;
+  },
+
   climb(c, wantDir, dt) {
     c.treeClimb = false;
-    if (!this.trees.length || c.buff.fly > 0) return;
+    if (c.climbCool > 0) { c.climbCool -= dt; return; }   // только что спрыгнул — не цепляемся снова
+    if (c.buff.fly > 0) return;
     if (!c.isPlayer && !(c.wild && c.wild.perch && c.pos.y < c.wild.perch.y + 0.2)) return;
     const pos = c.pos, rad = G.bodyR(c);
-    for (const T of this.trees) {
-      if (pos.y > T.y + T.h * 0.9 || pos.y < T.y - 4) continue;
-      const tr = T.r * Math.max(0.35, 1 - (pos.y - T.y) / (T.h * 1.25)) + 0.1;
+    const list = c.isPlayer && G.canClimb(c) ? this.trees.concat(this.smallTrees(c)) : this.trees;
+    if (!list.length) return;
+    for (const T of list) {
+      // небольшое дерево: лезем до развилки под кроной и держимся там
+      const topY = T.small ? T.y + T.h * 0.62 : T.y + T.h * 0.9;
+      if (pos.y > topY + 0.05 || pos.y < T.y - 4) continue;
+      const tr = T.small ? T.r + 0.05 : T.r * Math.max(0.35, 1 - (pos.y - T.y) / (T.h * 1.25)) + 0.1;
       const dx = pos.x - T.x, dz = pos.z - T.z, d = Math.hypot(dx, dz);
       if (d > tr + rad + 0.35) continue;
       const into = -(wantDir.x * dx + wantDir.z * dz) / (d || 1);
@@ -91,8 +105,9 @@ G.Canopy = {
         return;
       }
       if (into > 0.4 || (onBranch && into > -0.2)) {
-        c.treeClimb = true;
-        c.vel.y = into > 0.4 ? 3.2 : 0;
+        c.treeClimb = true; c.climbTree = T;
+        c.vel.y = into > 0.4 && pos.y < topY ? 3.2 : 0;
+        if (pos.y > topY) pos.y = topY;
         c.vel.x *= 0.3; c.vel.z *= 0.3;
         c.yaw = Math.atan2(-dx, -dz);
         if (c.isPlayer && !c.game.treeClimbHint) { c.game.treeClimbHint = true; c.game.ui.toast('Ты карабкаешься по стволу. Отпусти — повиснешь, Пробел — спрыгнуть', 'info', 3); }

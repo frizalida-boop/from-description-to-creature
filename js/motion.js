@@ -61,7 +61,10 @@ G.Motion = {
     const g = rig.scaleG;
     // перепончатые: подъём на ударе вниз (выше всего в конце удара), проседание на взмахе вверх; грудь чуть вскидывается
     const lift = heavy && ws && ws.fp != null ? Math.sin((ws.fp - 0.06) * Math.PI * 2) : beat;
-    g.rotation.x += (-0.95 * hov * (1 - lnd) - 0.55 * lnd) * A + (heavy ? -lift * 0.07 : beat * 0.03) * hov * A;
+    const tilt = (-0.95 * hov * (1 - lnd) - 0.55 * lnd) * A;
+    g.rotation.x += tilt + (heavy ? -lift * 0.07 : beat * 0.03) * hov * A;
+    // тело стоит почти вертикально, а голова смотрит вперёд, а не в небо
+    if (rig.headG) rig.headG.rotation.x -= tilt * 0.92;
     g.position.y += lift * (heavy ? 0.12 : 0.03) * (rig.height || 1) * hov * A;
     // ---------- хвост
     if (rig.body !== 'fish') this.tail(rig, s, dt, st);
