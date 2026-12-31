@@ -59,8 +59,10 @@ G.Motion = {
     this.joints(rig, s, dt, st, A, hov, lnd);
     // ---------- тело: при зависании и посадке почти вертикально, покачивается в такт взмахам
     const g = rig.scaleG;
-    g.rotation.x += (-0.95 * hov * (1 - lnd) - 0.55 * lnd) * A + beat * 0.03 * hov * A;
-    g.position.y += beat * (heavy ? 0.08 : 0.03) * (rig.height || 1) * hov * A;
+    // перепончатые: подъём на ударе вниз (выше всего в конце удара), проседание на взмахе вверх; грудь чуть вскидывается
+    const lift = heavy && ws && ws.fp != null ? Math.sin((ws.fp - 0.06) * Math.PI * 2) : beat;
+    g.rotation.x += (-0.95 * hov * (1 - lnd) - 0.55 * lnd) * A + (heavy ? -lift * 0.07 : beat * 0.03) * hov * A;
+    g.position.y += lift * (heavy ? 0.12 : 0.03) * (rig.height || 1) * hov * A;
     // ---------- хвост
     if (rig.body !== 'fish') this.tail(rig, s, dt, st);
   },

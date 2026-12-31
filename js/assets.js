@@ -808,7 +808,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     // взмах: вниз — крыло прямое, кромка опущена; вверх — локоть и кисть сгибаются, перья/пальцы тянутся следом
     const takeoff = !!s.takeoff, climb = takeoff || (s.vy || 0) > 1;
     const hov = !!s.hover, flare = (s.landing || 0) > 0.5;
-    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? (bird ? 0.9 : 0.7) : 1);
+    const fq = freq * (takeoff ? 1.7 : climb ? 1.35 : 1) * (s.sprint ? 1.3 : 1) * (flare ? 0.85 : hov ? (bird ? 0.9 : takeoff ? 0.7 : 0.42) : 1);
     const prev = st.fp || 0;
     st.fp = (prev + dt * fq) % 1;
     if (st.fp < prev) st.beats = (st.beats || 0) + 1;
@@ -821,6 +821,18 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     const hurt = s.wingHurt === sd ? 0.35 : 1;   // больное крыло машет слабо
     // зависание: крыло гребёт вперёд-назад «восьмёркой»; посадка: тормозит, загребая вперёд
     const fig = hov ? ang * (flare ? 0.38 : bird ? 0.3 : 0.16) : 0;
+    if (hov && !flare && !bird && !takeoff) {
+      // зависание дракона: медленные тяжёлые удары. Вниз — крыло раскрыто во всю ширь и загребает вперёд,
+      // внизу кончики заворачиваются «чашей» вокруг тела; вверх — локоть ведёт, кисть и перепонка сложены,
+      // наверху крыло снова распахивается высоко над спиной.
+      const fwd = (1 - ang) / 2;                                   // 0 наверху, 1 внизу
+      const cup = u < down ? ease(d) * ease(d) : (1 - ease(Math.min(1, up * 2.2)));
+      set('S', (u < down ? 0.32 * Math.sin(d * Math.PI) : -0.28 * bend), 0.65 * fwd + 0.4 * bend, (0.2 + ang * 1.0) * hurt);
+      set('E', 0, -1.05 * bend - 0.12 * cup, -0.12 * bend);
+      set('W', 0, 1.0 * bend, -0.55 * cup - lagA * 0.12);
+      set('A', 0, 0.45 * bend, -0.15 * cup); set('B', 0, 0.25 * bend, -0.1 * cup);
+      st.bob = -ang; rate = 22;
+    } else {
     set('S', u < down ? 0.28 * Math.sin(d * Math.PI) : -0.22 * bend, -0.12 * (1 - bend) + 0.35 * bend + fig, (ang * amp + (hov && !flare ? 0.6 : 0.1)) * hurt);   // зависание: крылья подняты высоко над спиной
     set('E', 0, -(bird ? 0.75 : 0.55) * bend, -0.1 * bend);
     set('W', 0, (bird ? 0.95 : 0.6) * bend, -lagA * (bird ? 0.3 : 0.18));
@@ -828,6 +840,7 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
     set('A', bird ? 0.2 * (1 - bend) : 0, bird ? -0.1 * (1 - bend) : 0.35 * bend, bird ? 0.12 * (1 - bend) - lagA * 0.15 : 0); set('B', 0, bird ? 0 : 0.15 * bend, 0);
     st.bob = -ang;
     rate = 22;
+    }
   } else if (flying && s.glide) {
     // парение: крылья раскрыты, кончики изогнуты и дрожат, крен в повороте
     const gust = Math.sin(t * 2.3) * 0.04 + Math.sin(t * 5.1 + sd) * 0.025;
