@@ -13,7 +13,7 @@ G.Tutorial = {
   // отметка хранится и в облаке, чтобы обучение не повторялось на другом устройстве и после обновлений
   markDone() { const v = JSON.stringify({ savedAt: Date.now(), done: 1 }); try { localStorage.setItem(G.TUT_KEY, v); } catch (e) { /* нет хранилища */ } if (G.Cloud) G.Cloud.put(G.TUT_KEY, v); },
   // новичок: не проходил обучение и никогда не сохранял игру (у старых игроков сохранение уже есть)
-  shouldRun(game) { return !this.done() && !game.hasSave(); },
+  shouldRun(game) { return this.practice || (!this.done() && !game.hasSave()); },
 
   steps(pl) {
     const K = id => G.keyName(G.Input.bindings[id]);
@@ -410,6 +410,7 @@ G.Tutorial = {
     game.tutorialDone = true;
     G.Audio.play('discover');
     if (G.Net) G.Net.start(game);       // теперь — на общий сервер к другим игрокам
+    if (this.practice) { game.ui.toast('Это была тренировка: твоё сохранение не тронуто, а эта игра не сохраняется. Чтобы продолжить свою, выйди в меню и нажми «Продолжить».', 'good', 9); return; }
     game.save();
     game.ui.toast('Добро пожаловать в Тёмный лес! Подсказки по клавишам — в настройках. Удачи!', 'good', 6);
   },

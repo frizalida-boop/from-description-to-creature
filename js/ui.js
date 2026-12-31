@@ -70,8 +70,10 @@ U.toastNear = function (c, msg, type) {
 U.bindUI = function () {
   const g = this.game;
   const click = (id, fn) => $(id).addEventListener('click', () => { G.Audio.ensure(); G.Audio.play('ui'); fn(); });
-  click('btn-new', () => { this.show('create'); setTimeout(() => $('desc').focus(), 50); });
-  click('btn-continue', async () => { await g.loadGame(); });
+  click('btn-new', () => { if (G.Tutorial) G.Tutorial.practice = false; this.show('create'); setTimeout(() => $('desc').focus(), 50); });
+  click('btn-continue', async () => { if (G.Tutorial) G.Tutorial.practice = false; await g.loadGame(); });
+  // пройти обучение ещё раз: тренировка, сохранение не трогаем
+  click('btn-tutorial', () => { if (G.Tutorial) G.Tutorial.practice = true; this.show('create'); setTimeout(() => $('desc').focus(), 50); });
   click('btn-settings', () => this.openSettings('menu'));
   click('btn-exit', () => { g.save(); window.close(); $('exit-note').classList.remove('hidden'); });
 

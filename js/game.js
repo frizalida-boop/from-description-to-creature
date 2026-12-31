@@ -273,7 +273,7 @@ GP.enterPlay = function () {
 // ---------- Сохранение ----------
 GP.save = function () {
   if (!this.player) return;
-  if (G.Tutorial && (G.Tutorial.active || G.Tutorial.cine)) return false;   // из пещеры обучения не сохраняемся
+  if (G.Tutorial && (G.Tutorial.active || G.Tutorial.cine || G.Tutorial.practice)) return false;   // из пещеры обучения не сохраняемся
   const pl = this.player;
   const data = {
     v: 1, savedAt: Date.now(), passport: pl.p, level: pl.level, xp: pl.xp, points: pl.points || 0, alloc: pl.alloc,
