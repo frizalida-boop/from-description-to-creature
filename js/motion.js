@@ -34,10 +34,10 @@ G.Motion = {
         if (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) return;
         const front = L.pivot.parent.position.z > st.zMid && rig.body !== 'biped';
         // быстрый полёт: лапы прижаты назад вдоль тела; зависание: свисают и покачиваются; посадка: тянутся вперёд
-        const tuck = front ? 1.15 : 1.35;
+        const tuck = front ? 0.55 : rig.body === 'biped' || rig.body === 'bird' ? 0.9 : 0.85;
         // зависание: передние подобраны к груди, задние под брюхом, чуть вздрагивают от взмаха
         // тело почти вертикально: передние прижаты к груди, задние свисают вниз
-        const dangle = (front ? 1.25 : 0.95) + beat * 0.05 + Math.sin(t * 1.3 + L.phase) * 0.04;
+        const dangle = (front ? 0.75 : 0.7) + beat * 0.05 + Math.sin(t * 1.3 + L.phase) * 0.04;
         const reach = front ? -0.8 : -0.4;
         let tg = tuck * (1 - hov) + dangle * hov;
         tg = tg * (1 - lnd) + reach * lnd;
@@ -247,9 +247,11 @@ G.Motion = {
           ang = j.d * ((biped ? 0.9 : lower ? 0.7 : 0.5) * lift + 0.55 * crouch + 0.5 * jump);
         }
         if (A > 0.002) {
-          // полёт: передние подобраны под грудь, задние вытянуты назад; зависание — свисают; посадка — выпрямлены
-          const fl = front ? (lower ? 1.4 : 0.5) : (lower ? 0.7 : 0.2);
-          const hv = front ? (lower ? 1.1 : 0.4) : j.d * 0.3;
+          // полёт: передние подобраны под грудь, задние согнуты в колене и подтянуты к брюху, как у прыгающей кошки;
+          // зависание — свисают с чуть согнутыми коленями; посадка — выпрямлены и тянутся к земле
+          const dd = front && !J.real ? 1 : (j.d || 1);
+          const fl = dd * (front ? (lower ? 1.7 : 0.7) : biped ? (lower ? 1.1 : 0.9) : (lower ? 1.0 : 0.75));
+          const hv = dd * (front ? (lower ? 1.4 : 0.6) : (lower ? 0.6 : 0.5));
           const ld = front && lower ? -0.15 : 0;
           const air = (fl * (1 - hov) + hv * hov) * (1 - lnd) + ld * lnd;
           ang = ang * (1 - A) + air * A;
