@@ -62,37 +62,123 @@ G.Tutorial = {
   build(game) {
     const sc = game.scene, g = this.group = new THREE.Group(), OX = this.OX, Y = this.Y, W = this.W, H = this.H, L = this.zEnd - this.OZ + 8;
     const noise = (x, y, z) => Math.sin(x * 1.7 + z * 0.9) * Math.sin(y * 2.1 + z * 0.4) * 0.5 + Math.sin(x * 4.3 - z * 3.1 + y) * 0.18;
-    const rock = new THREE.MeshStandardMaterial({ color: 0x5a524c, roughness: 0.95, flatShading: true, side: THREE.BackSide });
-    const tube = new THREE.CylinderGeometry(1, 1, L, 28, Math.ceil(L / 1.2), true);
+    // многослойный шум: крупные выступы, слои породы, мелкая шероховатость
+    const fbm = (x, y, z) => noise(x, y, z) + noise(x * 2.3 + 5, y * 2.3, z * 2.3) * 0.45 + noise(x * 5.1, y * 5.1 + 3, z * 5.1) * 0.2;
+    const tl = new THREE.TextureLoader(), tex = (n, rep, srgb) => { const t = tl.load('assets/textures/' + n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (srgb) t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t; };
+    const rockTex = tex('rock_diff.jpg', 1, true);
+    const rock = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 0.06, vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.BackSide });
+    // стены и свод: туннель с нишами, слоями породы, мокрым низом и мхом
+    const rad = 40, seg = Math.ceil(L / 0.7);
+    const tube = new THREE.CylinderGeometry(1, 1, L, rad, seg, true);
     tube.rotateX(Math.PI / 2);
-    const P = tube.attributes.position, v = new THREE.Vector3();
+    const P = tube.attributes.position, UV = tube.attributes.uv, v = new THREE.Vector3(), col = [];
+    const base = new THREE.Color(0x8a7b6c), wet = new THREE.Color(0x3b3530), moss = new THREE.Color(0x4f6b3a), vein = new THREE.Color(0xb8aa94), tmp = new THREE.Color();
     for (let i = 0; i < P.count; i++) {
       v.fromBufferAttribute(P, i);
-      const zz = v.z + L / 2 - 4, wide = 1 + Math.sin(zz * 0.21) * 0.12 + Math.sin(zz * 0.07) * 0.1;
-      const n = noise(v.x * 3, v.y * 3, zz * 0.6);
-      const r = 1 + n * 0.16;
-      P.setXYZ(i, OX + v.x * (W * 0.62) * r * wide, Y + Math.max(-0.3, v.y) * H * r + (v.y < 0 ? 0 : 0), this.OZ + zz);
+      const zz = v.z + L / 2 - 4, ang = Math.atan2(v.y, v.x);
+      const wide = 1 + Math.sin(zz * 0.21) * 0.14 + Math.sin(zz * 0.07 + 1) * 0.12 + Math.max(0, Math.sin(zz * 0.33)) * 0.1;
+      const n = fbm(v.x * 2.2, v.y * 2.2, zz * 0.45);
+      const yy = Math.max(-0.28, v.y), strata = Math.sin(yy * 9 + n * 2) * 0.035;        // горизонтальные слои
+      const r = 1 + n * 0.26 + strata;
+      const X = OX + v.x * (W * 0.62) * r * wide, Yw = Y + yy * H * (1 + n * 0.12), Z = this.OZ + zz;
+      P.setXYZ(i, X, Yw, Z);
+      UV.setXY(i, Z * 0.45, (ang * W * 0.5) * 0.45);
+      const h = (Yw - Y) / H;                                                          // 0 у пола, 1 у свода
+      tmp.copy(base).lerp(wet, G.clamp(1 - h * 3, 0, 1) * 0.7);
+      if (h < 0.45 && noise(X * 0.7, Yw, Z * 0.5) > 0.25) tmp.lerp(moss, 0.55);
+      if (Math.abs(Math.sin(yy * 9 + n * 2)) > 0.97) tmp.lerp(vein, 0.5);
+      tmp.multiplyScalar(0.7 + n * 0.45);
+      col.push(tmp.r, tmp.g, tmp.b);
     }
+    tube.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     tube.computeVertexNormals();
     g.add(new THREE.Mesh(tube, rock));
-    // пол: земля с камешками
-    const fl = new THREE.PlaneGeometry(W * 1.4, L, 20, Math.ceil(L / 1.5)); fl.rotateX(-Math.PI / 2);
-    const FP = fl.attributes.position;
-    for (let i = 0; i < FP.count; i++) { const x = FP.getX(i), z = FP.getZ(i) + L / 2 - 4; FP.setXYZ(i, OX + x, Y + this.floorBump(OX + x, this.OZ + z) - 0.02 + Math.max(0, Math.abs(x) - W * 0.4) * 0.5, this.OZ + z); }
-    fl.computeVertexNormals();
-    g.add(new THREE.Mesh(fl, new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 1, flatShading: true })));
-    // сталактиты, сталагмиты, светящиеся кристаллы и грибы
-    const r = G.rng(777), stoneM = new THREE.MeshStandardMaterial({ color: 0x6a625a, roughness: 0.9, flatShading: true });
-    const cols = [0x5ff0ff, 0xb070ff, 0x7dffb0, 0xffb45a];
-    for (let z = this.OZ; z < this.zEnd + 2; z += 1.6) {
-      if (r() < 0.7) { const h = 0.6 + r() * 1.6, m = new THREE.Mesh(new THREE.ConeGeometry(0.12 + r() * 0.2, h, 6), stoneM); m.rotation.x = Math.PI; m.position.set(OX + (r() - 0.5) * W * 0.8, Y + H * 0.92 - h * 0.4, z + r()); g.add(m); }
-      if (r() < 0.5) { const h = 0.3 + r() * 0.9, m = new THREE.Mesh(new THREE.ConeGeometry(0.15 + r() * 0.2, h, 6), stoneM); const s = r() < 0.5 ? -1 : 1; m.position.set(OX + s * (W * 0.42 + r() * 0.5), Y + h / 2, z + r()); g.add(m); }
-      if (r() < 0.45) {
-        const c = cols[Math.floor(r() * cols.length)], s = r() < 0.5 ? -1 : 1, base = new THREE.Vector3(OX + s * (W * 0.45 + r() * 0.3), Y + r() * 2.2, z + r());
-        const cm = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.3, roughness: 0.2, transparent: true, opacity: 0.9 });
-        for (let q = 0; q < 3; q++) { const k = 0.12 + r() * 0.22, m = new THREE.Mesh(new THREE.OctahedronGeometry(k, 0), cm); m.scale.y = 2.4; m.position.copy(base).add(new THREE.Vector3((r() - 0.5) * 0.4, r() * 0.3, (r() - 0.5) * 0.4)); m.rotation.set((r() - 0.5) * 0.8, r() * 3, -s * 0.5); g.add(m); }
-      }
+    // пол: камень с песком, мокрые пятна
+    const fl = new THREE.PlaneGeometry(W * 1.4, L, 28, Math.ceil(L / 0.9)); fl.rotateX(-Math.PI / 2);
+    const FP = fl.attributes.position, FU = fl.attributes.uv, fc = [];
+    const sand = new THREE.Color(0x6e6050), dark = new THREE.Color(0x2c2722);
+    for (let i = 0; i < FP.count; i++) {
+      const x = FP.getX(i), z = FP.getZ(i) + L / 2 - 4, X = OX + x, Z = this.OZ + z;
+      FP.setXYZ(i, X, Y + this.floorBump(X, Z) - 0.02 + Math.max(0, Math.abs(x) - W * 0.38) * 0.6, Z);
+      FU.setXY(i, X * 0.6, Z * 0.6);
+      tmp.copy(sand).lerp(dark, G.clamp(0.4 + noise(X * 0.8, 0, Z * 0.6) * 0.8, 0, 1)); fc.push(tmp.r, tmp.g, tmp.b);
     }
+    fl.setAttribute('color', new THREE.Float32BufferAttribute(fc, 3));
+    fl.computeVertexNormals();
+    const flTex = tex('rock_diff.jpg', 1, true); g.add(new THREE.Mesh(fl, new THREE.MeshStandardMaterial({ map: flTex, bumpMap: flTex, bumpScale: 0.05, vertexColors: true, roughness: 0.8 })));
+    const r = G.rng(777), stoneM = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 0.04, color: 0x8a7c6e, roughness: 0.85, metalness: 0 });
+    // натёчные камни: неровный конус-веретено, блестят от воды
+    const dripM = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xc4b49e, roughness: 0.55, metalness: 0 });
+    const spike = (len, w0, up) => {
+      const pts = []; for (let k = 0; k <= 8; k++) { const t = k / 8; pts.push(new THREE.Vector2(Math.max(0.005, w0 * Math.pow(1 - t, 1.6) * (1 + Math.sin(t * 11 + len) * 0.12)), t * len)); }
+      const gm = new THREE.LatheGeometry(pts, 7); if (!up) gm.rotateX(Math.PI); return gm;
+    };
+    const ceil = (x) => Y + H * 0.9 - Math.abs(x - OX) / (W * 0.5) * H * 0.35;
+    for (let z = this.OZ + 0.5; z < this.zEnd + 2; z += 0.9) {
+      // сталактиты гроздьями
+      if (r() < 0.75) for (let q = 0, n = 1 + Math.floor(r() * 4); q < n; q++) { const x = OX + (r() - 0.5) * W * 0.75, len = 0.4 + r() * r() * 2.4; const m = new THREE.Mesh(spike(len, 0.08 + len * 0.09, false), dripM); m.position.set(x, ceil(x) + 0.3, z + r() * 0.8); g.add(m); }
+      // сталагмиты у стен
+      if (r() < 0.45) { const sd = r() < 0.5 ? -1 : 1, len = 0.3 + r() * 1.4, x = OX + sd * (W * 0.38 + r() * 0.6); const m = new THREE.Mesh(spike(len, 0.12 + len * 0.12, true), dripM); m.position.set(x, Y - 0.05, z + r()); g.add(m); }
+      // колонны: сталактит сросся со сталагмитом
+      if (r() < 0.05) { const sd = r() < 0.5 ? -1 : 1, x = OX + sd * (W * 0.4 + r() * 0.3), hh = ceil(x) - Y + 0.3; const pts = []; for (let k = 0; k <= 12; k++) { const t = k / 12; pts.push(new THREE.Vector2(0.18 + Math.pow(Math.abs(t - 0.5) * 2, 2.2) * 0.55 + Math.sin(t * 17) * 0.03, t * hh)); } const m = new THREE.Mesh(new THREE.LatheGeometry(pts, 9), dripM); m.position.set(x, Y - 0.1, z); g.add(m); }
+      // осыпь и камни на полу
+      if (r() < 0.5) { const k = 0.08 + r() * 0.3, m = new THREE.Mesh(new THREE.DodecahedronGeometry(k, 0), stoneM); m.scale.y = 0.6; const sd = r() < 0.5 ? -1 : 1; m.position.set(OX + sd * (W * 0.2 + r() * W * 0.22), Y + k * 0.25, z + r()); m.rotation.set(r() * 3, r() * 3, r() * 3); g.add(m); }
+    }
+    // кристаллы: грозди у стен, светятся и отражаются
+    const cols = [0x5ff0ff, 0xb070ff, 0x7dffb0, 0xffb45a];
+    this.glowers = [];
+    for (let z = this.OZ + 3; z < this.zEnd; z += 3.2 + r() * 2.5) {
+      const c = cols[Math.floor(r() * cols.length)], sd = r() < 0.5 ? -1 : 1, bp = new THREE.Vector3(OX + sd * (W * 0.42 + r() * 0.25), Y + r() * 2.4, z);
+      const cm = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.1, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.88 });
+      const cl = new THREE.Group(); cl.position.copy(bp);
+      for (let q = 0, n = 4 + Math.floor(r() * 5); q < n; q++) {
+        const hh = 0.25 + r() * 0.7;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.06 + r() * 0.06, 0.08 + r() * 0.07, hh, 6), cm); shaft.position.y = hh / 2;
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08 + r() * 0.06, hh * 0.35, 6), cm); tip.position.y = hh + hh * 0.17;
+        const one = new THREE.Group(); one.add(shaft, tip); one.rotation.set((r() - 0.5) * 1.1, r() * 6, -sd * (0.4 + r() * 0.5)); cl.add(one);
+      }
+      g.add(cl); this.glowers.push({ m: cm, ph: r() * 6 });
+    }
+    // светящиеся грибы и мох у пола
+    const capCols = [0x7dffd6, 0x9fb4ff, 0xffd27a];
+    for (let z = this.OZ + 2; z < this.zEnd; z += 2.2 + r() * 2) {
+      const c = capCols[Math.floor(r() * capCols.length)], sd = r() < 0.5 ? -1 : 1;
+      const cm = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.55, roughness: 0.5 }), stemM = new THREE.MeshStandardMaterial({ color: 0x8f8574, roughness: 0.8 });
+      for (let q = 0, n = 3 + Math.floor(r() * 5); q < n; q++) {
+        const hh = 0.08 + r() * 0.22, x = OX + sd * (W * 0.34 + r() * 0.5), zz = z + (r() - 0.5) * 0.9;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, hh, 5), stemM); stem.position.set(x, Y + hh / 2, zz); g.add(stem);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.04 + hh * 0.3, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), cm); cap.position.set(x, Y + hh, zz); g.add(cap);
+      }
+      this.glowers.push({ m: cm, ph: r() * 6, lo: 0.5 });
+    }
+    // корни свисают со свода ближе к выходу
+    const rootM = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.9 });
+    for (let z = this.zEnd - 30; z < this.zEnd; z += 0.8) {
+      if (r() < 0.6) { const x = OX + (r() - 0.5) * W * 0.7, len = 0.8 + r() * 2.2, pts = []; for (let k = 0; k <= 6; k++) pts.push(new THREE.Vector3(x + Math.sin(k * 1.3 + z) * 0.12 * k / 6, ceil(x) + 0.4 - len * k / 6, z + Math.cos(k * 1.1) * 0.1 * k / 6)); g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 8, 0.02 + r() * 0.03, 4), rootM)); }
+    }
+    // лучи света сквозь трещины в своде, в них кружится пыль
+    const shaftM = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniforms: { c: { value: new THREE.Color(0xbfd8ff) } },
+      vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform vec3 c; varying vec2 vU; void main(){ float a = pow(vU.y,1.4) * smoothstep(1.0,0.82,vU.y) * (0.5 - abs(fract(vU.x*2.0)-0.5)) * 0.6; gl_FragColor = vec4(c*a, a); }' });
+    this.shafts = [];
+    for (let z = this.OZ + 10; z < this.zEnd - 4; z += 24 + r() * 14) {
+      const x = OX + (r() - 0.5) * W * 0.3, top = ceil(x) + 0.5, hh = top - Y;
+      const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.6, hh, 16, 1, true), shaftM); cone.position.set(x, Y + hh / 2, z); cone.rotation.z = (r() - 0.5) * 0.2; g.add(cone);
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.softTex(), color: 0xa8c4f0, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })); pool.position.set(x, Y + 0.03, z); g.add(pool);
+      this.shafts.push({ x, z, top });
+    }
+    // пылинки и капли
+    const N = 260, dp = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) { const S = this.shafts.length ? this.shafts[i % this.shafts.length] : { x: OX, z: this.OZ + 10 }; dp[i * 3] = S.x + (r() - 0.5) * 2.4; dp[i * 3 + 1] = Y + r() * H * 0.8; dp[i * 3 + 2] = S.z + (r() - 0.5) * 2.4; }
+    const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(dp, 3));
+    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0xdfe8ff, size: 0.035, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }));
+    g.add(this.dust);
+    const D = 40, drp = new Float32Array(D * 3); this.drops = [];
+    for (let i = 0; i < D; i++) { const x = OX + (r() - 0.5) * W * 0.6, z = this.OZ + r() * (this.zEnd - this.OZ); this.drops.push({ x, z, y: ceil(x), top: ceil(x), v: 0, wait: r() * 4 }); }
+    const drg = new THREE.BufferGeometry(); drg.setAttribute('position', new THREE.BufferAttribute(drp, 3));
+    this.dropPts = new THREE.Points(drg, new THREE.PointsMaterial({ color: 0xaad8ff, size: 0.05, transparent: true, opacity: 0.85, depthWrite: false }));
+    g.add(this.dropPts);
     // двери между залами
     this.doors = [];
     const doorM = new THREE.MeshStandardMaterial({ color: 0x4d4740, roughness: 0.85, flatShading: true });
@@ -111,8 +197,17 @@ G.Tutorial = {
       this.doors.push({ g: d, rune, z: R.z1, open: 0, opening: false });
     });
     // в конце — свет снаружи
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.4, H * 1.2), new THREE.MeshBasicMaterial({ color: 0xfff3d6 }));
-    glow.position.set(OX, Y + H * 0.5, this.zEnd + 1.5); glow.rotation.y = Math.PI; g.add(glow);
+    // выход: дневной свет, небо сверху голубое, у земли тёплое; края мягко растворяются, внутрь падает луч
+    const glowM = new THREE.ShaderMaterial({ depthWrite: false, transparent: true,
+      vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'varying vec2 vU; void main(){ vec3 sky = mix(vec3(1.0,0.95,0.82), vec3(0.62,0.8,1.0), smoothstep(0.2,0.9,vU.y)); float e = smoothstep(0.0,0.25,vU.x)*smoothstep(1.0,0.75,vU.x)*smoothstep(0.0,0.12,vU.y)*smoothstep(1.0,0.7,vU.y); gl_FragColor = vec4(sky*1.15, e); }' });
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.5, H * 1.25), glowM);
+    glow.position.set(OX, Y + H * 0.48, this.zEnd + 1.5); glow.rotation.y = Math.PI; g.add(glow);
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(W * 3, H * 2.6), new THREE.MeshBasicMaterial({ map: this.softTex(), color: 0xfff1d0, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    halo.position.set(OX, Y + H * 0.5, this.zEnd + 0.8); halo.rotation.y = Math.PI; g.add(halo);
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.softTex(), color: 0xffe6b8, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+    beam.position.set(OX, Y + 0.04, this.zEnd - 5); g.add(beam);
+    const sun = new THREE.PointLight(0xffe8c0, 2.2, 26, 1.4); sun.position.set(OX, Y + H * 0.5, this.zEnd - 0.5); g.add(sun);
     // предметы для заданий
     const room = id => this.rooms.find(R => R.step.id === id);
     const mark = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.25, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x7dffd0, transparent: true, opacity: 0.8 }));
@@ -134,8 +229,17 @@ G.Tutorial = {
     pool.position.set(OX + W * 0.22, Y + 0.04, dz); g.add(pool); this.pool = pool.position;
     sc.add(g);
     // свет: несколько тёплых и холодных огней, переезжают за игроком
-    this.lights = [0x7fe8ff, 0xffc68a, 0xb48aff].map(c => { const l = new THREE.PointLight(c, 1.6, 22, 1.6); sc.add(l); return l; });
-    this.amb = new THREE.HemisphereLight(0x8090b0, 0x302820, 0.5); sc.add(this.amb);
+    this.lights = [0x86d8ff, 0xffcf9a, 0x9fffe0].map((c, i) => { const l = new THREE.PointLight(c, i === 1 ? 1.9 : 1.1, 20, 1.7); sc.add(l); return l; });
+    this.amb = new THREE.HemisphereLight(0x6f7f90, 0x2a2420, 0.35); sc.add(this.amb);
+  },
+
+  // мягкое круглое пятно света (одна текстура на всё)
+  softTex() {
+    if (this._soft) return this._soft;
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+    const gr = x.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    return (this._soft = new THREE.CanvasTexture(c));
   },
 
   // ---------- подсказка на экране
@@ -182,7 +286,8 @@ G.Tutorial = {
       d.rune.material.emissiveIntensity = d.opening ? 0.2 : 1.2 + Math.sin(this.T * 3) * 0.5;
     }
     // огни: в текущем зале и в соседних
-    this.lights.forEach((l, i) => { const z = G.clamp(pl.pos.z + (i - 1) * 9, this.OZ + 2, this.zEnd); l.position.set(OX + (i - 1) * 2.5, this.Y + this.H * 0.7, z); });
+    this.lights.forEach((l, i) => { const z = G.clamp(pl.pos.z + (i - 1) * 9, this.OZ + 2, this.zEnd); l.position.set(i === 1 ? pl.pos.x + 0.6 : OX + (i - 1) * 3, this.Y + (i === 1 ? 2.4 : this.H * 0.55), z); });
+    this.animate(game, dt);
     if (this.mark) this.mark.material.opacity = 0.5 + Math.sin(this.T * 4) * 0.3;
     if (this.dummy) this.dummy.rotation.z = G.damp(this.dummy.rotation.z, 0, 6, dt);
     // проверка задания
@@ -211,6 +316,20 @@ G.Tutorial = {
     if (ok) this.next(game);
   },
 
+  // мерцание кристаллов, пыль в лучах, капли со свода
+  animate(game, dt) {
+    for (const q of this.glowers) q.m.emissiveIntensity = (q.lo || 0.8) + Math.sin(this.T * 1.3 + q.ph) * 0.25;
+    const dp = this.dust.geometry.attributes.position;
+    for (let i = 0; i < dp.count; i++) { let y = dp.getY(i) + dt * 0.08 * (0.5 + (i % 7) / 7); if (y > this.Y + this.H * 0.85) y = this.Y + 0.2; dp.setXYZ(i, dp.getX(i) + Math.sin(this.T * 0.4 + i) * dt * 0.05, y, dp.getZ(i) + Math.cos(this.T * 0.3 + i * 1.7) * dt * 0.05); }
+    dp.needsUpdate = true;
+    const rp = this.dropPts.geometry.attributes.position;
+    this.drops.forEach((d, i) => {
+      if (d.wait > 0) { d.wait -= dt; d.y = d.top; } else { d.v += 9.8 * dt; d.y -= d.v * dt; if (d.y < this.Y) { d.wait = 1 + Math.random() * 5; d.v = 0; d.y = d.top; if (game.fx && Math.abs(d.z - game.player.pos.z) < 14) game.fx.particle(new THREE.Vector3(d.x, this.Y + 0.05, d.z), 0xaad8ff, new THREE.Vector3(0, 1, 0), 0.3, 0.06); } }
+      rp.setXYZ(i, d.x, d.y, d.z);
+    });
+    rp.needsUpdate = true;
+  },
+
   next(game) {
     const d = this.doors[this.k];
     if (d) d.opening = true;
@@ -224,6 +343,8 @@ G.Tutorial = {
   clampCam(game) {
     if (!this.active || this.cine) return;
     const c = game.camera.position, lim = this.W * 0.42;
+    // внутри — сырая прохладная мгла (после неба, которое красит туман по времени суток)
+    const f = game.scene.fog; if (f) { f.color.setRGB(0.05, 0.07, 0.09); f.density = 0.035; }
     c.x = G.clamp(c.x, this.OX - lim, this.OX + lim);
     c.y = G.clamp(c.y, this.Y + 0.4, this.Y + this.H - 0.6);
     c.z = Math.max(c.z, this.OZ + 0.6);
@@ -234,8 +355,20 @@ G.Tutorial = {
     const pl = game.player, W = game.world;
     this.el.style.display = 'none';
     // выход из настоящей пещеры недалеко от центра мира
-    const caves = W.caves.filter(c => !c.ledge && !G.inWater(c.x, c.z));
-    const cave = caves.length ? caves.reduce((a, b) => (Math.hypot(b.x, b.z) < Math.hypot(a.x, a.z) ? b : a)) : { x: 0, z: 0, r: 3 };
+    // выход — пещера подальше от логов легенд (боссов) и от живых боссов, по возможности ближе к центру мира
+    const bossAt = (G.BOSSES || []).map(b => ({ x: b.x, z: b.z })).concat(game.wilds.filter(w => w.boss && !w.dead).map(w => ({ x: w.pos.x, z: w.pos.z })));
+    const safe = (x, z) => bossAt.reduce((m, b) => Math.min(m, Math.hypot(b.x - x, b.z - z)), 1e9);
+    let caves = W.caves.filter(c => !c.ledge && !G.inWater(c.x, c.z));
+    const far = caves.filter(c => safe(c.x, c.z) > 70);
+    caves = far.length ? far : caves.slice().sort((a, b) => safe(b.x, b.z) - safe(a.x, a.z)).slice(0, 1);
+    let cave = caves.length ? caves.reduce((a, b) => (Math.hypot(b.x, b.z) < Math.hypot(a.x, a.z) ? b : a)) : null;
+    if (!cave || safe(cave.x, cave.z) < 45) {
+      // нет подходящей пещеры — ищем спокойное место на суше
+      const rr = G.rng(9);
+      cave = null;
+      for (let i = 0; i < 300; i++) { const a = rr() * Math.PI * 2, d = 20 + rr() * 120, x = Math.cos(a) * d, z = Math.sin(a) * d; if (!G.inWater(x, z) && safe(x, z) > 70) { cave = { x, z, r: 2 }; break; } }
+      if (!cave) cave = { x: 0, z: 0, r: 2 };
+    }
     // наружу — туда, где ниже
     let best = 0, bh = 1e9;
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) { const h = this._h0(cave.x + Math.sin(a) * 12, cave.z + Math.cos(a) * 12); if (h < bh && !G.inWater(cave.x + Math.sin(a) * 12, cave.z + Math.cos(a) * 12)) { bh = h; best = a; } }
@@ -249,7 +382,7 @@ G.Tutorial = {
   },
 
   pickShots(game) {
-    const W = game.world, pl = game.player, live = game.wilds.filter(w => !w.dead && !w.wild.isBaby);
+    const W = game.world, pl = game.player, live = game.wilds.filter(w => !w.dead && !w.wild.isBaby && !w.boss);
     const shots = [{ kind: 'exit', text: 'Ты впервые выходишь из пещеры…', dur: 6 }];
     const freeze = (w) => { w.wild.think = 99; };
     const byDist = (a, b) => Math.hypot(a.pos.x - pl.pos.x, a.pos.z - pl.pos.z) - Math.hypot(b.pos.x - pl.pos.x, b.pos.z - pl.pos.z);
