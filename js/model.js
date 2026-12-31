@@ -367,7 +367,9 @@ G.animateRig = function (rig, s, dt) {
   if (s.sleep) { pitch = 0.6; headY = -0.15; }
   pitch += G.animLayer(rig, s, dt).pitch;
   const h = rig.headG;
-  h.rotation.x = G.damp(h.rotation.x, pitch + Math.sin(t * 2.1) * 0.03, 8, dt);
+  // наклон головы сглаживаем отдельно: позы полёта, бега и отдыха добавляют свой наклон поверх, и он не должен копиться кадр за кадром
+  rig.hpx = G.damp(rig.hpx == null ? h.rotation.x : rig.hpx, pitch + Math.sin(t * 2.1) * 0.03, 8, dt);
+  h.rotation.x = rig.hpx;
   h.rotation.y = G.damp(h.rotation.y, s.look, 5, dt);
   h.position.y = rig.baseHead.y + headY + (s.pose === 'angry' ? Math.sin(t * 30) * 0.004 : 0);
   h.position.z = rig.baseHead.z + headZ;
