@@ -801,7 +801,8 @@ G.WING_FOLD = {
 // Крылья, которые складываются не до конца (свободно, видна форма крыла).
 G.LOOSE_WINGS = new Set(['angel', 'peacock', 'tattered', 'ghost', 'moonwing', 'pterosaur']);
 // виверна стоит на сгибах крыльев: перепонка — кисть с пальцами вверх-назад, перья — сложенное крыло лежит на запястье
-G.WYV_STANCE = { membrane: { S: [0.9, 0.5, -1.42], E: [0, -1.55, 0], W: [0, 4.0, 0.25] }, bird: { S: [0.08, 0.3, -1.55], E: [0, -1.3, 0], W: [0, 2.8, 0] } };
+// sw — на сколько шаг выносит крыло вперёд-назад (через плечо), lf — на сколько локоть поднимает его над землёй
+G.WYV_STANCE = { membrane: { S: [1.65, 1.22, -0.93], E: [0, -1.57, 0], W: [0, 2.87, -0.19], sw: [0, 0, 0.25], lf: -0.5 }, bird: { S: [1.43, 1.45, -0.77], E: [0, -1.2, 0], W: [0, 1.8, -0.06], sw: [0, 0, 0.28], lf: -0.6 } };
 G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
   const WYV = G.WYV_STANCE[kind === 'bird' || kind === 'birdNpc' ? 'bird' : 'membrane'];
   const bird = kind === 'bird' || kind === 'birdNpc', F = G.WING_FOLD[kind];
@@ -902,14 +903,14 @@ G.wingPose = function (st, s, t, dt, kind, sd, sizeK) {
       lerpF(k, 'S', 0.1, -0.1, 0.55 + shake + breathe); lerpF(k, 'E', 0, -0.2, 0); lerpF(k, 'W', 0, 0.3, 0); lerpF(k, 'A', 0, 0, 0); lerpF(k, 'B', 0, 0, 0);
       rate = shakeOn ? 25 : 8;
     } else if (s.wyvern) {
-      // виверна: стоит на сгибах сложенных крыльев, как на передних лапах. Плечо опускает руку вниз,
-      // локоть выносит предплечье вперёд к земле, кисть с пальцами сложена вверх-назад вдоль руки.
+      // виверна: стоит на сгибах сложенных крыльев, как на передних лапах. Предплечье упирается в землю
+      // перед грудью, а сложенная перепонка или маховые лежат вдоль бока назад, как плащ.
       // Шаг: крыло отрывается, выносится вперёд и опирается снова, в противофазе с задней ногой той же стороны.
       const mv = Math.min(1, s.move || 0), ph = (s.phase || 0) + (sd > 0 ? 0 : Math.PI);
       const lift = Math.max(0, Math.sin(ph)) * mv, swing = Math.cos(ph) * mv;
       const shift = Math.sin(t * 0.45 + sd) * 0.04 * (1 - mv);         // в покое переносит вес с крыла на крыло
-      set('S', WYV.S[0], WYV.S[1] + 0.35 * swing, WYV.S[2] + 0.28 * lift + breathe + shift);
-      set('E', WYV.E[0], WYV.E[1] - 0.3 * lift, WYV.E[2]); set('W', WYV.W[0], WYV.W[1], WYV.W[2]);
+      set('S', WYV.S[0] + WYV.sw[0] * swing, WYV.S[1] + WYV.sw[1] * swing, WYV.S[2] + WYV.sw[2] * swing + (WYV.lz || 0) * lift + breathe + shift);
+      set('E', WYV.E[0], WYV.E[1] + WYV.lf * lift, WYV.E[2]); set('W', WYV.W[0], WYV.W[1], WYV.W[2]);
       set('A', F.A[0], F.A[1], F.A[2]); set('B', F.B[0], F.B[1], F.B[2]);
       rate = mv > 0.1 ? 14 : 6;
     } else {
