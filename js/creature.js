@@ -462,10 +462,27 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   }
   if (G.Canopy && !flying && !water) G.Canopy.climb(this, wantDir, dt);
   const target = new THREE.Vector3(wantDir.x * sp, 0, wantDir.z * sp);
+  // планирование: крылья не машут — тело несёт инерция, скорость набирается снижением, повороты широкие
+  let glideAcc = 0;
+  const hsNow = Math.hypot(this.vel.x, this.vel.z), wl = Math.hypot(wantDir.x, wantDir.z);
+  this.gliding = false; this.fallGlide = false;
+  if (this.isPlayer && flying && !this.onGround && !this.landing && !this.exhausted && !(this.diveT > 0) && (wantDir.y || 0) <= 0 && hsNow > 3) {
+    this.gliding = true;
+    const dx = wl > 0.1 ? wantDir.x / wl : this.vel.x / hsNow, dz = wl > 0.1 ? wantDir.z / wl : this.vel.z / hsNow;
+    const sink = Math.max(0, -this.vel.y);
+    const v = wl > 0.1 ? Math.min(sp * 1.9, sp * 1.05 + sink * 0.6) : Math.max(0, hsNow - 0.8);
+    target.set(dx * v, 0, dz * v); glideAcc = 1.4;
+  } else if (this.isPlayer && !flying && !this.onGround && !this.wingsFolded && !this.heldBy && !this.treeClimb && this.vel.y < -2 && G.hasWings(this) && G.Life.canFly(this) && (!G.Meta || G.Meta.canFly(this))) {
+    // прыжок с высоты на раскрытых крыльях: скользишь вперёд, а не просто медленно падаешь
+    this.fallGlide = true;
+    const fx = wl > 0.1 ? wantDir.x / wl : Math.sin(this.yaw), fz = wl > 0.1 ? wantDir.z / wl : Math.cos(this.yaw);
+    const v = Math.max(sp * 0.95, hsNow);
+    target.set(fx * v, 0, fz * v); glideAcc = 1.8;
+  }
   // инерция: крупные разгоняются и тормозят медленнее, торможение чуть резче разгона
   const heavy = 1 / Math.max(1, Math.sqrt(this.p.size * (this.gScale || 1)));
   const braking = target.lengthSq() < this.vel.x * this.vel.x + this.vel.z * this.vel.z;
-  const accel = (flying ? 3.5 : this.onGround ? Math.max(4, 12 * heavy) : 4) * (braking ? 1.3 : 1);
+  const accel = glideAcc || (flying ? 3.5 : this.onGround ? Math.max(4, 12 * heavy) : 4) * (braking ? 1.3 : 1);
   this.vel.x = G.damp(this.vel.x, target.x, this.dashT > 0 ? 1 : accel, dt);
   this.vel.z = G.damp(this.vel.z, target.z, this.dashT > 0 ? 1 : accel, dt);
   if (this.dashT > 0) this.dashT -= dt;
@@ -484,19 +501,19 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     this.vel.y = G.damp(this.vel.y, vy, 4, dt);
   } else if (flying) {
     let vy;
-    if (this.isPlayer) vy = (wantDir.y || 0) * 7;
+    if (this.isPlayer) vy = this.gliding ? ((wantDir.y || 0) < 0 ? -9 : -1.3 - Math.max(0, 6 - hsNow) * 0.25) : (wantDir.y || 0) * 7;
     else { const tg = this.flyTarget != null ? this.flyTarget : ground + 5 + Math.sin(this.anim.time * 0.7) * 1.5; vy = G.clamp((tg - this.pos.y) * 1.2, -6, 6); }
     if (this.exhausted) vy = Math.min(vy, -2.2);
     if (this.pos.y > Math.max(ground + 40, 90)) vy = Math.min(vy, 0);
     if (this.diveT > 0) this.diveT -= dt;
-    else this.vel.y = G.damp(this.vel.y, vy + Math.sin(this.anim.time * 2.4) * 0.35, 3, dt);
+    else this.vel.y = G.damp(this.vel.y, vy + (this.gliding ? 0 : Math.sin(this.anim.time * 2.4) * 0.35), this.gliding ? 1.6 : 3, dt);
   } else if (this.treeClimb) {
     // держится когтями за ствол: скорость задаёт лазание
   } else {
     this.vel.y -= 22 * dt;
     if (this.climbing) this.vel.y = Math.max(this.vel.y, -4); // спускается по скале, а не падает
     // раскрытые крылья: планирование вниз вместо падения
-    if (this.isPlayer && !this.wingsFolded && this.vel.y < -3.5 && !this.heldBy && G.hasWings(this) && G.Life.canFly(this) && (!G.Meta || G.Meta.canFly(this))) this.vel.y = G.damp(this.vel.y, -3.5, 6, dt);
+    if (this.fallGlide && this.vel.y < -2.6) this.vel.y = G.damp(this.vel.y, -2.6, 6, dt);
   }
   if (this.unfoldT > 0) { this.unfoldT -= dt; if (this.unfoldT <= 0 && this.buff.fly > 0) { this.vel.y = 8; this.onGround = false; this.takeoffT = 0.8; G.wingDust(this, 16); } }
   const wasAir = !this.onGround, vyBefore = this.vel.y;
@@ -573,7 +590,7 @@ C.updateCommon = function (dt, wantDir, speedMul) {
   G.animateRig(this.rig, {
     phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
     style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
-    air: !this.onGround && !this.diving && !this.treeClimb, glide: flying && !(hs < 2.6 || this.landing) && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, hover: flying && !this.onGround && (hs < 2.6 || !!this.landing), landing: this.landK || 0, climb: this.treeClimb ? 2 : this.climbing ? 1 : 0, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
+    air: !this.onGround && !this.diving && !this.treeClimb, glide: flying && (this.isPlayer ? this.gliding : !(hs < 2.6 || this.landing) && this.vel.y <= 0.5 && this.diveT <= 0), fly: flying && !this.onGround, hover: flying && !this.onGround && (hs < 2.6 || !!this.landing), landing: this.landK || 0, climb: this.treeClimb ? 2 : this.climbing ? 1 : 0, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
     act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0 || !!this.resting, posture: this.restPose || null,
     happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
@@ -642,6 +659,9 @@ C.updateWild = function (dt) {
   const away = (tx, tz) => { const dx = this.pos.x - tx, dz = this.pos.z - tz, d = Math.hypot(dx, dz) || 1; dir = { x: dx / d, z: dz / d }; };
   this.crouch = false; this.resting = false;
   if (this.steepBlocked && w.state === 'wander') w.wanderTo = null;   // упёрся в кручу — идёт в другую сторону
+  // цель залезла на дерево: древолаз лезет следом (по тому же стволу)
+  this.climbAfter = null;
+  const upTree = (t) => t && !t.dead && !(this.buff.fly > 0) && G.canClimb(this) && (t.treeClimb || this.treeClimb || G.Canopy.perchAt(t.pos.x, t.pos.z, t.pos.y)) && Math.abs(t.pos.y - this.pos.y) > 0.4;
   switch (w.state) {
     case 'wander':
       if (!w.wanderTo || G.dist2(this.pos.x, this.pos.z, w.wanderTo.x, w.wanderTo.z) < 1.5) {
@@ -677,6 +697,7 @@ C.updateWild = function (dt) {
     }
     case 'follow': {
       const stop = 3 + this.rig.radius + player.rig.radius;
+      if (upTree(player)) { this.climbAfter = player; towards(player.pos.x, player.pos.z, 0.05); mul = 0.9; break; }
       if (!towards(player.pos.x - Math.sin(player.yaw) * 2, player.pos.z - Math.cos(player.yaw) * 2, stop)) this.faceTo(player.pos, dt);
       mul = dP > 12 ? 1.1 : 0.7;
       // игрок летит — крылатый друг взлетает и летит рядом, игрок сел — садится тоже
@@ -706,6 +727,7 @@ C.updateWild = function (dt) {
       const d = G.dist2(this.pos.x, this.pos.z, t.pos.x, t.pos.z);
       const M = G.mouthAt(this), gap = G.hitDist(t, M.x, M.z), reach = G.meleeReach(this);
       // цель высоко (в воздухе, на скале, на дереве) и туда не забраться: ждёт внизу, потом бросает
+      if (upTree(t)) { this.climbAfter = t; towards(t.pos.x, t.pos.z, 0.05); this.faceTo(t.pos, dt); mul = 0.9; w.outT = 0; break; }
       const high = !(this.buff.fly > 0) && !G.canReachY(this, t);
       w.outT = high || this.steepBlocked ? (w.outT || 0) + dt : 0;
       if (w.outT > 6) { w.state = 'wander'; w.target = null; w.hostile = false; w.outT = 0; break; }
@@ -726,6 +748,7 @@ C.updateWild = function (dt) {
       const t = w.target;
       if (!t || t.dead) { w.state = 'wander'; break; }
       const Mh = G.mouthAt(this), gapH = G.hitDist(t, Mh.x, Mh.z);
+      if (upTree(t)) { this.climbAfter = t; towards(t.pos.x, t.pos.z, 0.05); mul = 0.9; w.outT = 0; break; }
       if (gapH > G.meleeReach(this) * 0.7) towards(t.pos.x, t.pos.z, 0.3);
       mul = 0.85;
       if (!G.canReachY(this, t) && !(this.buff.fly > 0)) { w.outT = (w.outT || 0) + dt; if (w.outT > 6) { w.state = 'wander'; w.target = null; w.outT = 0; } break; }

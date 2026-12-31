@@ -143,7 +143,7 @@ G.Assets = {
       }
       return best;
     };
-    const P = p.parts, body = pick('body_' + p.body), plume = body === 'plumewyrm';
+    const P = p.parts, body = pick('body_' + p.body), plume = body === 'plumewyrm', wyv = body === 'wyvernbody';
     return {
       npc: this.npcReady ? pick('npc', true) : null,
       body,
@@ -151,7 +151,7 @@ G.Assets = {
       ears: P.ears !== 'none' ? pick('ears', true) : null,
       horns: P.horns !== 'none' ? pick('horns', true) : null,
       tail: P.tail !== 'none' ? (plume && !(wish && wish.tail) ? 'plumewyrm' : pick('tail', true)) : null,
-      wings: P.wings ? (plume && !(wish && wish.wings) ? 'armfeather' : pick('wings', true)) : null,
+      wings: P.wings || wyv ? (plume && !(wish && wish.wings) ? 'armfeather' : wyv && !(wish && G.ARM_WINGS[wish.wings]) ? 'armweb' : pick('wings', true)) : null,
       leg: pick('leg', true), arm: pick('arm', true), fin: pick('fin', true),
     };
   },
@@ -419,7 +419,9 @@ G.buildModelFromParts = function (p) {
     // крылья на руках: растут вдоль рук (или передних лап) и двигаются вместе с ними
     const limbs = rig.arms.length ? rig.arms.map(a => a.pivot) : rig.legs.filter(l => !l.insect && !l.tentacle).map(l => l.pivot).sort((a, b) => b.parent.position.z - a.parent.position.z).slice(0, 2);
     const zs = rig.legs.map(l => l.pivot.parent.position.z), flankLen = zs.length > 1 ? Math.max(0.4, Math.max(...zs) - Math.min(...zs)) * 0.8 : 0.6;
-    limbs.forEach(limb => { const g = new THREE.Group(); g.add(cloneOf(wings)); limb.add(g); g.userData.flankLen = flankLen; g.userData.side = limb.parent.position.x < 0 ? -1 : 1; g.userData.arm = G.ARM_WINGS[sel.wings]; g.userData.wid = sel.wings; g.userData.sizeK = p.size; rig.wings.push(g); });
+    // у тела виверны передние лапы и есть крылья — перепонка на них большая, как у настоящих крыльев
+    const wk = sel.body === 'wyvernbody' ? 1.9 : 1;
+    limbs.forEach(limb => { const g = new THREE.Group(); const wc = cloneOf(wings); wc.scale.multiplyScalar(wk); g.add(wc); limb.add(g); g.userData.wk = wk; g.userData.flankLen = flankLen; g.userData.side = limb.parent.position.x < 0 ? -1 : 1; g.userData.arm = G.ARM_WINGS[sel.wings]; g.userData.wid = sel.wings; g.userData.sizeK = p.size; rig.wings.push(g); });
   } else if (wings && bs.wings) {
     [-1, 1].forEach(s => { const piv = at(body, bs.wings); const w = cloneOf(wings); if (s < 0) w.scale.x = -1; piv.add(w); piv.userData.side = s; piv.userData.sizeK = p.size; piv.userData.wid = sel.wings; G.skinBoltWing(piv, sel.wings); rig.wings.push(piv); });
   }
@@ -678,7 +680,7 @@ G.updateArmFlank = function (w) {
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4().multiplyMatrices(inv, w.matrixWorld);
   const P = m.geometry.attributes.position, B = w.userData.flankB, v = new THREE.Vector3(), q = new THREE.Vector3();
   for (let k = 0; k < K; k++) {
-    v.set(E[k][0], E[k][1], E[k][2]).applyMatrix4(M);
+    const wk = w.userData.wk || 1; v.set(E[k][0] * wk, E[k][1] * wk, E[k][2] * wk).applyMatrix4(M);
     const d = v.distanceTo(B[k]);
     for (let r = 0; r < R; r++) {
       const u = r / (R - 1); q.copy(v).lerp(B[k], u); q.y -= 0.12 * d * u * (1 - u);

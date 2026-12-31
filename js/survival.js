@@ -154,7 +154,7 @@ G.Survival = {
       use += G.clamp(10 - c.stat('speed') * 0.4, 4, 10) * (water && !fishy ? 1.3 : 1);   // выносливость тает постепенно
     }
     c.sprinting = want;
-    if (flying) use += 1.2 + (c.vel.y > 0.5 ? 4.5 : 0) + (c.vel.y < -0.5 ? -0.8 : 0);
+    if (flying) use += c.gliding ? -0.6 : 1.2 + (c.vel.y > 0.5 ? 4.5 : 0) + (c.vel.y < -0.5 ? -0.8 : 0);   // парение почти не тратит сил
     else if (water && !fishy) use += swimmer ? 0.8 : 6;
     if (use > 0) c.stam = Math.max(0, c.stam - use * dt);
     else {

@@ -7,7 +7,7 @@ G.PART_NAMES = {
   ape: 'обезьянье', colossus: 'великан', slender: 'тонкое', heron: 'цапля', owlish: 'совиное', raptor: 'хищной птицы',
   carp: 'карп', eel: 'угорь', octo: 'осьминог', beetle: 'жук', moth: 'мотылёк', spider: 'паук',
   crawler: 'ползун', drake: 'дракон', feline: 'кошачье', hare: 'заячье', heavy: 'массивное', lean: 'поджарое', shelled: 'с панцирем', stag: 'оленье',
-  python: 'питон', wyrm: 'змей',
+  python: 'питон', wyrm: 'змей', wyvernbody: 'виверна: крылья вместо передних лап',
   // головы
   anuran: 'лягушачья', avian: 'птичья', canine: 'собачья', cervine: 'оленья', mantid: 'богомол', monolith: 'каменная', piscine: 'рыбья',
   rodent: 'грызун', saurian: 'ящер', serpent: 'змеиная', simian: 'обезьянья', strigine: 'совиная', sylvan: 'лесная', ursine: 'медвежья', vulpine: 'лисья',
@@ -50,7 +50,7 @@ G.Builder = {
     hippogriff: { name: 'Гиппогриф', body: 'quadruped|stag', head: 'griffin', wings: 'eagle', leg: 'horse', feet: 'hooves', tail: 'plume', ears: 'tufted', skin: 'feathers', c0: '#7a7f88', c1: '#e4e6ea' },
     kirin: { name: 'Цилинь', body: 'quadruped|stag', head: 'kirin', horns: 'antlers', leg: 'horse', feet: 'hooves', tail: 'plume', mane: 'crest', back: 'plates', skin: 'scales', c0: '#d8a830', c1: '#3e9a6a' },
     manticore: { name: 'Мантикора', body: 'quadruped|feline', head: 'leonine', mane: 'lion', wings: 'leather', leg: 'bigcat', feet: 'paws', tail: 'scorpion', skin: 'fur', c0: '#b8742e', c1: '#5a2a22' },
-    wyvern: { name: 'Виверна', body: 'quadruped|drake', head: 'wyvern', wings: 'wyvern', leg: 'dragonleg', tail: 'spade', back: 'spikes', ears: '', skin: 'scales', c0: '#3e5a32', c1: '#c8c070' },
+    wyvern: { name: 'Виверна', body: 'quadruped|wyvernbody', head: 'wyvern', wings: 'armweb', leg: 'dragonleg', tail: 'spade', back: 'spikes', ears: '', skin: 'scales', c0: '#3e5a32', c1: '#c8c070' },
     basilisk: { name: 'Василиск', body: 'quadruped|crawler', head: 'basilisk', leg: 'clawed', tail: 'reptile', back: 'spikes', wings: '', ears: '', skin: 'scales', c0: '#2e4a28', c1: '#c8d040' },
     phoenix: { name: 'Феникс', body: 'bird|raptor', head: 'crested', wings: 'phoenix', tail: 'feather', skin: 'feathers', c0: '#e8561a', c1: '#f8d040' },
     plumewyrm: { name: 'Пернатый змей', body: 'quadruped|plumewyrm' },
@@ -112,7 +112,8 @@ G.Builder = {
     sel.addEventListener('change', () => {
       this.fillSlots();
       // пернатый змей сразу получает свой комплект: голову, хвост и перьевые крылья на лапах
-      const kit = { 'quadruped|plumewyrm': [['b-head', 'plumecrest'], ['b-tail', 'plumewyrm'], ['b-wings', 'armfeather'], ['b-leg', 'dragonleg'], ['b-skin', 'feathers']],
+      const kit = { 'quadruped|wyvernbody': [['b-head', 'wyvern'], ['b-wings', 'armweb'], ['b-leg', 'dragonleg'], ['b-tail', 'spade'], ['b-back', 'spikes'], ['b-ears', ''], ['b-skin', 'scales']],
+        'quadruped|plumewyrm': [['b-head', 'plumecrest'], ['b-tail', 'plumewyrm'], ['b-wings', 'armfeather'], ['b-leg', 'dragonleg'], ['b-skin', 'feathers']],
         'quadruped|moonblade_dark': [['b-head', 'bladehorn'], ['b-tail', 'crescent'], ['b-wings', 'moonwing'], ['b-leg', 'moonleg'], ['b-feet', ''], ['b-skin', 'scales'], ['b-ears', ''], ['b-c0', '#17181f'], ['b-c1', '#5fd4ff']],
         'quadruped|moonblade_pale': [['b-head', 'bladehorn'], ['b-tail', 'crescent'], ['b-wings', 'moonwing'], ['b-leg', 'moonleg'], ['b-feet', ''], ['b-skin', 'scales'], ['b-ears', ''], ['b-c0', '#e8eaf0'], ['b-c1', '#39425a']] }[sel.value];
       if (kit) kit.forEach(([id, v]) => { const s = document.getElementById(id); if (s && (s.tagName !== 'SELECT' || [...s.options].some(o => o.value === v))) s.value = v; });
@@ -128,10 +129,11 @@ G.Builder = {
     return true;
   },
   fillSlots() {
-    const A = G.Assets, body = document.getElementById('b-body').value.split('|')[0];
+    const A = G.Assets, [body, bid] = document.getElementById('b-body').value.split('|');
     for (const [slot] of this.SLOTS) {
       const s = document.getElementById('b-' + slot), old = s.value;
-      const list = (A.bySlot[slot] || []).filter(x => !x.bodies.length || x.bodies.indexOf(body) >= 0);
+      // у виверны крылья растут из передних лап — только крылья на руках
+      const list = (A.bySlot[slot] || []).filter(x => (!x.bodies.length || x.bodies.indexOf(body) >= 0) && !(slot === 'wings' && bid === 'wyvernbody' && !G.ARM_WINGS[x.id]));
       const none = this.OPTIONAL[slot] ? '<option value="">' + (slot === 'feet' ? 'как у этих ног' : 'нет') + '</option>' : '';
       s.innerHTML = none + list.map(x => '<option value="' + x.id + '">' + (G.PART_NAMES[x.id] || x.id) + '</option>').join('');
       if ([...s.options].some(o => o.value === old)) s.value = old;

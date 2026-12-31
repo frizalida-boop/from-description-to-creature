@@ -149,7 +149,7 @@ G.Life = {
     mesh.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.55; } });
     game.scene.add(mesh);
     game.placing = { kind, mesh, style };
-    game.ui.toast((kind === 'den' ? 'Выбери место для логова' : 'Выбери место для гнезда из ' + style.name) + ': подойди и нажми ' + G.keyName(G.Input.bindings[kind]) + ' ещё раз. Уступы в горах и пещеры — самые безопасные места. Esc — отмена.', 'info', 5);
+    game.ui.toast((kind === 'den' ? 'Выбери место для логова' : 'Выбери место для гнезда из ' + style.name) + ': подойди и нажми ' + G.keyName(G.Input.bindings[kind]) + ' ещё раз. Уступы в горах, пещеры и ветви больших деревьев (залезь или долети) — самые безопасные места. Esc — отмена.', 'info', 5);
   },
   cancelPlace(game) {
     if (!game.placing) return;
@@ -159,9 +159,18 @@ G.Life = {
   updatePlace(game) {
     const P = game.placing; if (!P) return;
     const pl = game.player, f = pl.forward();
-    const x = pl.pos.x + f.x * (1.4 + pl.rig.radius * 1.5), z = pl.pos.z + f.z * (1.4 + pl.rig.radius * 1.5);
-    P.x = x; P.z = z; P.check = this.spotOk(game, x, z, P.mesh.userData.R * 0.7);
-    P.mesh.position.set(x, G.heightAt(x, z), z);
+    let x = pl.pos.x + f.x * (1.4 + pl.rig.radius * 1.5), z = pl.pos.z + f.z * (1.4 + pl.rig.radius * 1.5);
+    // стоишь на ветке или развилке большого дерева — гнездо вьётся прямо там
+    const perch = P.kind === 'nest' && G.Canopy && pl.pos.y > G.heightAt(pl.pos.x, pl.pos.z) + 1 ? G.Canopy.perchAt(pl.pos.x, pl.pos.z, pl.pos.y) : null;
+    if (perch) {
+      const R = P.mesh.userData.R, dx = x - perch.x, dz = z - perch.z, d = Math.hypot(dx, dz) || 1;
+      const inner = perch.fork ? perch.tree.r + R * 0.55 : 0, dd = G.clamp(d, inner, Math.max(inner, perch.r - R * 0.3));
+      x = perch.x + dx / d * dd; z = perch.z + dz / d * dd; P.y = perch.y;
+      const busy = [game.nest, game.den].some(o => o && o.mesh && Math.hypot(o.x - x, o.z - z) < o.mesh.userData.R + R + 0.5);
+      P.check = R > perch.r * 0.95 ? { ok: false, why: 'дерево слишком мало для такого гнезда' } : busy ? { ok: false, why: 'тут уже есть гнездо или логово' } : { ok: true, safe: true, where: 'высоко на дереве' };
+    } else { P.y = G.heightAt(x, z); P.check = this.spotOk(game, x, z, P.mesh.userData.R * 0.7); }
+    P.x = x; P.z = z;
+    P.mesh.position.set(x, P.y, z);
     const col = P.check.ok ? (P.check.safe ? 0x7fffd4 : 0x9dff7a) : 0xff5a5a;
     P.mesh.traverse(o => { if (o.isMesh) o.material.emissive = new THREE.Color(col).multiplyScalar(0.35); });
   },
@@ -170,7 +179,7 @@ G.Life = {
     if (!P.check || !P.check.ok) { game.ui.toast('Тут нельзя: ' + (P.check ? P.check.why : ''), 'warn', 1.5); return; }
     this.cancelPlace(game);
     // строим: стоять на месте несколько секунд
-    pl.building = { kind: P.kind, x: P.x, z: P.z, t: 0, dur: P.kind === 'den' ? 6 : 4, style: P.style, safe: P.check.safe, where: P.check.where };
+    pl.building = { kind: P.kind, x: P.x, z: P.z, y: P.y, t: 0, dur: P.kind === 'den' ? 6 : 4, style: P.style, safe: P.check.safe, where: P.check.where };
     game.ui.toast(P.kind === 'den' ? 'Строишь логово…' : 'Вьёшь гнездо из ' + P.style.name + '…', 'info', 2);
   },
   updateBuild(game, dt) {
@@ -178,22 +187,23 @@ G.Life = {
     if (pl.moveAmount > 0.3 || pl.heldBy || pl.dead) { pl.building = null; game.ui.toast('Стройка прервана', 'warn', 1.5); return; }
     b.t += dt;
     b.dustT = (b.dustT || 0) - dt;
-    if (b.dustT <= 0) { b.dustT = 0.5; pl.playAct('dig', 0.6); game.fx.burst(new THREE.Vector3(b.x, G.heightAt(b.x, b.z) + 0.3, b.z), b.kind === 'den' ? 0x6a5a48 : b.style.moss > 0.5 ? 0x4e7a3e : 0x7a5a38, 6, 2); }
+    if (b.dustT <= 0) { b.dustT = 0.5; pl.playAct('dig', 0.6); game.fx.burst(new THREE.Vector3(b.x, (b.y != null ? b.y : G.heightAt(b.x, b.z)) + 0.3, b.z), b.kind === 'den' ? 0x6a5a48 : b.style.moss > 0.5 ? 0x4e7a3e : 0x7a5a38, 6, 2); }
     if (b.t >= b.dur) {
       pl.building = null;
       if (b.kind === 'den') this.placeDen(game, b.x, b.z, true);
-      else this.placeNest(game, b.x, b.z, b.style, pl.p.size, [], true, b.safe);
+      else this.placeNest(game, b.x, b.z, b.style, pl.p.size, [], true, b.safe, b.y);
       G.Audio.play('discover');
     }
   },
-  placeNest(game, x, z, style, size, eggs, announce, safe) {
+  placeNest(game, x, z, style, size, eggs, announce, safe, y) {
     const old = game.nest;
     if (old) { if (old.eggs.length) { game.ui.toast('У тебя уже есть гнездо с яйцами — старое остаётся', 'warn', 2.5); } else this.removeNest(game); }
     if (game.nest) return;
     const mesh = this.makeNestMesh(style, size);
-    mesh.position.set(x, G.heightAt(x, z), z);
+    if (y == null) y = G.heightAt(x, z);
+    mesh.position.set(x, y, z);
     game.scene.add(mesh);
-    const n = { x, z, style, size, mesh, eggs: [], safe: !!safe };
+    const n = { x, z, y, style, size, mesh, eggs: [], safe: !!safe };
     game.nest = n;
     (eggs || []).forEach(e => this.addEgg(game, e.col, e.t, e.passport));
     if (announce) game.ui.toast('Гнездо готово!' + (safe ? ' Это безопасное место — яйца здесь не трогают.' : '') + (game.player.sex === 'f' ? (game.player.growth >= 0.75 ? ' Нажми ' + G.keyName(G.Input.bindings.interact) + ' у гнезда, чтобы отложить яйцо.' : ' Яйца можно откладывать, когда вырастешь (75%).') : ' Самки из твоей стаи будут откладывать сюда яйца.'), 'good', 5);
@@ -483,13 +493,13 @@ G.Life = {
   save(game) {
     const n = game.nest, d = game.den;
     return {
-      nest: n ? { x: n.x, z: n.z, style: n.style, size: n.size, safe: n.safe, eggs: n.eggs.map(e => ({ col: e.col, t: e.t, passport: e.passport })) } : null,
+      nest: n ? { x: n.x, z: n.z, y: n.y, style: n.style, size: n.size, safe: n.safe, eggs: n.eggs.map(e => ({ col: e.col, t: e.t, passport: e.passport })) } : null,
       den: d ? { x: d.x, z: d.z, cave: !!d.cave } : null,
     };
   },
   load(game, s) {
     if (!s) return;
-    if (s.nest) this.placeNest(game, s.nest.x, s.nest.z, s.nest.style, s.nest.size, s.nest.eggs, false, s.nest.safe);
+    if (s.nest) this.placeNest(game, s.nest.x, s.nest.z, s.nest.style, s.nest.size, s.nest.eggs, false, s.nest.safe, s.nest.y);
     if (s.den) { if (s.den.cave) game.den = { x: s.den.x, z: s.den.z, mesh: null, cave: true }; else this.placeDen(game, s.den.x, s.den.z, false); }
   },
   clear(game) {

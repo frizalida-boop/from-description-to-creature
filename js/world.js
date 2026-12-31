@@ -806,6 +806,8 @@ G.World = function (scene, quality) {
     for (let k = 0; k < 4; k++) { const a = k * 1.57 + r(); put(k % 2 ? 'cliff_0' : 'cliff_1', P[0] + Math.cos(a) * P[2] * 0.85, P[1] + Math.sin(a) * P[2] * 0.85, r.range(0.9, 1.3), { y: G.heightAt(P[0] + Math.cos(a) * (P[2] + 2), P[1] + Math.sin(a) * (P[2] + 2)) - 1, noCollide: true }); }
     this.nests.push({ x: P[0], z: P[1], y: top, egg: { x: nx, z: nz, y: top, s: ns } });
   }
+  // большие обычные деревья: развилка под кроной — площадка, где можно стоять и вить гнездо
+  if (G.Canopy) G.Canopy.addForks(this, put, r);
   this.landmarks.push({ name: 'Небесные столбы', zone: 'mountains', x: 64, z: -152, r: 22 });
   this.landmarks.push({ name: 'Река', zone: 'forest', x: 15, z: -60, r: 10 });
   // дождь

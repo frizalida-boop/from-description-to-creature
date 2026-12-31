@@ -1262,6 +1262,21 @@ def plumewyrm_body():
             vfeather2('cloak', hip + gi * 0.5, 0.75 + 0.2 * t, 0.32 - 0.08 * abs(t - 0.4), 0.065, p, x=s * (gi * 1.02), bz=z, tip=0.42)
 plumewyrm_body()
 
+# ---- wyvern body: two hind legs, the front limbs ARE the wings (membrane grows on them), deep keeled chest,
+# heavy wing muscles over the shoulders, slim waist and long neck
+def wyvern_body():
+    hip, L, gi, neck, cu = 0.6, 1.55, 0.2, 0.72, 0.16
+    p = quad_body('wyvernbody', 'dragon', 'fire,sky,predator,magic', hip=hip, length=L, girth=gi, neck=neck, chest_up=cu)
+    sh_y, sh_z = hip + 0.08 + cu, L * 0.28
+    for s in (-1, 1):
+        prim('wingmuscle', 'sphere', (s * gi * 0.62, sh_y + gi * 0.45, sh_z + 0.02), (gi * 0.62, gi * 0.55, gi * 0.95), 'primary', p, rot=(0.3, 0, s * 0.35), seg=18)
+        prim('pectoral', 'sphere', (s * gi * 0.45, sh_y - gi * 0.35, sh_z + 0.08), (gi * 0.5, gi * 0.6, gi * 0.8), 'primary', p, rot=(-0.4, 0, 0), seg=16)
+    prim('keel', 'sphere', (0, sh_y - gi * 0.7, sh_z + 0.05), (gi * 0.45, gi * 0.55, gi * 1.1), 'secondary', p, rot=(-0.25, 0, 0), seg=16)
+    for i in range(6):
+        t = i / 5
+        prim('ridge', 'cone', (0, hip + gi * (1.0 + 0.5 * (1 - t)) + 0.02, sh_z + 0.1 - t * L * 0.75), (0.02, 0.06 - 0.025 * t, 0.05), 'secondary', p, rot=(-0.5, 0, 0), seg=8)
+wyvern_body()
+
 def plumecrest(p):
     # swept-back feather crest, cheek feathers and small brow spikes
     for i in range(6):
