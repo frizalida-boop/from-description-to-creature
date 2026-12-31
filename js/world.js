@@ -984,7 +984,7 @@ G.World.prototype.collide = function (pos, rad, size) {
     }
   }
   const d0 = Math.hypot(pos.x, pos.z);
-  if (d0 > G.WORLD_R) { pos.x *= G.WORLD_R / d0; pos.z *= G.WORLD_R / d0; }
+  if (d0 > G.WORLD_R && !(G.Tutorial && G.Tutorial.active)) { pos.x *= G.WORLD_R / d0; pos.z *= G.WORLD_R / d0; }
 };
 
 // Насколько светло в точке (0 — темнота, 1 — у светящейся поляны или днём).

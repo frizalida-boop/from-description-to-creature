@@ -101,6 +101,7 @@ GP.buildScene = function () {
 };
 GP.teardown = function () {
   if (G.Net) G.Net.stop();
+  if (G.Tutorial && (G.Tutorial.active || G.Tutorial.cine)) G.Tutorial.abort(this);
   if (this.fx) this.fx.clear();
   this.wilds.forEach(w => w.dispose());
   if (this.player) this.player.dispose();
@@ -124,6 +125,8 @@ GP.startNew = async function (passport) {
   this.camYaw = Math.PI;
   await this.spawnInitialWilds(null);
   G.Life.spawnWildEggs(this);
+  // новичок сначала проходит обучение в пещере (один раз), на сервер — после него
+  if (G.Tutorial && G.Tutorial.shouldRun(this)) { G.Tutorial.start(this); this.enterPlay(); return; }
   this.enterPlay();
   this.ui.toast('Добро пожаловать в Тёмный лес! Вокруг много земель: лес, озеро, горы, грибная долина, руины, пустыня, болото, вулкан и тундра. Времена года сменяются каждые два дня. Журнал —  С дикими существами можно подраться, подружиться или убежать.', 'good', 6);
   this.ui.toast('Собирай ягоды с кустов, чтобы угощать (F).', 'info', 6);
@@ -261,7 +264,7 @@ GP.spawnWild = async function (text, seed, opts) {
 
 GP.enterPlay = function () {
   this.state = 'play';
-  if (G.Net) G.Net.start(this);
+  if (G.Net && !(G.Tutorial && (G.Tutorial.active || G.Tutorial.cine))) G.Net.start(this);
   this.ui.show('hud');
   G.Input.lock();
   G.Audio.startAmbient();
@@ -270,6 +273,7 @@ GP.enterPlay = function () {
 // ---------- Сохранение ----------
 GP.save = function () {
   if (!this.player) return;
+  if (G.Tutorial && (G.Tutorial.active || G.Tutorial.cine)) return false;   // из пещеры обучения не сохраняемся
   const pl = this.player;
   const data = {
     v: 1, savedAt: Date.now(), passport: pl.p, level: pl.level, xp: pl.xp, points: pl.points || 0, alloc: pl.alloc,
@@ -746,10 +750,13 @@ GP.solidBodies = function () {
 GP.step = function (dt) {
   this.time += dt;
   const I = G.Input;
+  if (G.Tutorial && G.Tutorial.cine) { G.Tutorial.cineStep(this, dt); return; }
+  if (G.Tutorial && G.Tutorial.active) G.Tutorial.preInput(this);
   if (I.pressed('pause')) { if (this.placing) { G.Life.cancelPlace(this); } else { this.ui.openPause(); return; } }
   if (I.pressed('card')) { this.ui.openCard(); return; }
   if (G.Meta && this.meta && G.Meta.keys(this)) return;
   this.updatePlayer(dt);
+  if (G.Tutorial && G.Tutorial.active) G.Tutorial.update(this, dt);
   for (const w of this.wilds) {
     const far = Math.hypot(w.pos.x - this.player.pos.x, w.pos.z - this.player.pos.z) > 95;
     w.rig.group.visible = !far;
@@ -833,6 +840,7 @@ GP.step = function (dt) {
   this.world.update(dt, pl.pos.x, pl.pos.z);
   if (G.WorldGfx && G.WorldGfx.game === this) G.WorldGfx.update(dt);
   this.updateCamera(dt);
+  if (G.Tutorial && G.Tutorial.active) G.Tutorial.clampCam(this);
   // под водой — синяя мгла
   if (this.camera.position.y < G.WATER_Y) { const deep = G.clamp((G.WATER_Y - this.camera.position.y) / 25, 0, 1); this.scene.fog.color.setRGB(0.03, 0.18 - deep * 0.1, 0.27 - deep * 0.12); this.scene.fog.density = 0.05 + deep * 0.03; }
   this.fx.update(dt, this.camera);

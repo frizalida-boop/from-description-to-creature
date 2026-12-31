@@ -13,7 +13,7 @@ G.Cloud = {
       if (!db || !user) return;
       const id = await user.id(); if (!id) return;
       this.db = db; this.uid = id;
-      this.keys = [G.SAVE_KEY];
+      this.keys = [G.SAVE_KEY, G.TUT_KEY].filter(Boolean);
       for (const k of this.keys) {
         try {
           const snap = await db.doc(this.path(k)).get();
