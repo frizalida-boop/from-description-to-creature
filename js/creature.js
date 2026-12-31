@@ -569,11 +569,12 @@ C.updateCommon = function (dt, wantDir, speedMul) {
     }
   }
   if (this.idleAct) { this.idleAct.t += dt / this.idleAct.dur; if (this.idleAct.t >= 1) this.idleAct = null; }
+  if (this.restPose) { this.idleAct = null; this.anim.idleT = 0; }
   G.animateRig(this.rig, {
     phase: this.anim.phase, move: this.moveAmount, time: this.anim.time, pose: this.p.pose, axes: this.p.axes,
     style: this._sty || (this._sty = G.moveStyle(this.p)), tailStyle: this._tst || (this._tst = G.tailStyle(this.p)), swim: this.diving,
     air: !this.onGround && !this.diving && !this.treeClimb, glide: flying && !(hs < 2.6 || this.landing) && this.vel.y <= 0.5 && this.diveT <= 0, fly: flying && !this.onGround, hover: flying && !this.onGround && (hs < 2.6 || !!this.landing), landing: this.landK || 0, climb: this.treeClimb ? 2 : this.climbing ? 1 : 0, vy: this.vel.y, turn: this.anim.turn, land: this.anim.land,
-    act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0 || !!this.resting,
+    act: this.act && this.act.type, actK: this.act ? this.act.t : 0, idle: this.idleAct && this.idleAct.type, idleK: this.idleAct ? this.idleAct.t : 0, look: this.anim.look, attack: this.attackT, crouch: this.crouch, sleep: this.status.sleep > 0 || !!this.resting, posture: this.restPose || null,
     happy: this.wild && this.wild.isFriend, spd: hs, sizeK: this.p.size * (this.gScale || 1),
     takeoff: this.takeoffT > 0, alert, shield: this._nearBaby && (this.status.sleep > 0 || (this.idleAct && this.idleAct.type === 'sit') || this.moveAmount < 0.05),
     mood: this.status.fear > 0 || (W && W.state === 'flee') ? 'scared' : alert ? 'angry' : 'calm',

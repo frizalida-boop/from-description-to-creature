@@ -151,15 +151,16 @@ G.Survival = {
     const want = c.sprintWant && (moving || flying) && !c.exhausted && c.stam > 0;
     if (want) {
       mul *= flying ? 1.45 : P.body === 'quadruped' ? 1.65 : P.body === 'bird' ? 1.3 : 1.5;
-      use += G.clamp(22 - c.stat('speed') * 0.9, 9, 22) * (water && !fishy ? 1.3 : 1);
+      use += G.clamp(10 - c.stat('speed') * 0.4, 4, 10) * (water && !fishy ? 1.3 : 1);   // выносливость тает постепенно
     }
     c.sprinting = want;
     if (flying) use += 1.2 + (c.vel.y > 0.5 ? 4.5 : 0) + (c.vel.y < -0.5 ? -0.8 : 0);
     else if (water && !fishy) use += swimmer ? 0.8 : 6;
     if (use > 0) c.stam = Math.max(0, c.stam - use * dt);
     else {
-      const regen = (10 + c.stat('energy') * 0.9) * (c.hunger < 20 || c.thirst < 20 ? 0.5 : 1) * (c.moveAmount < 0.1 ? 1.4 : 1);
+      const regen = (10 + c.stat('energy') * 0.9) * (c.hunger < 20 || c.thirst < 20 ? 0.5 : 1) * (c.moveAmount < 0.1 ? 1.4 : 1) * (c.restPose === 'rest' ? 2.5 : c.restPose === 'sit' ? 1.6 : 1);
       c.stam = Math.min(maxSt, c.stam + regen * dt);
+      if (c.restPose === 'rest' && c.hunger > 20 && c.thirst > 20) c.hp = Math.min(c.maxHp(), c.hp + c.maxHp() * 0.012 * dt);   // отдых понемногу лечит
     }
     if (c.stam <= 0.5 && !c.exhausted) { c.exhausted = true; if (c.isPlayer) game.ui.toast(flying ? 'Крылья устали — снижаешься' : water && !swimmer ? 'Нет сил плыть! Выбирайся на берег' : 'Выдохся: отдохни, чтобы снова бежать', 'warn', 2); }
     if (c.exhausted && c.stam > maxSt * 0.3) c.exhausted = false;

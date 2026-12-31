@@ -608,6 +608,12 @@ GP.updatePlayer = function (dt) {
     if (pl.onGround) { pl.vel.y = 7.5 + (pl.p.axes.playfulness > 0.4 ? 1 : 0) + (!pl.wingsFolded && G.hasWings(pl) ? 1.6 : 0); pl.onGround = false; G.Audio.play('jump'); }
   }
   pl.sprintWant = I.isDown('sprint') && !pl.crouch;
+  // T — лечь отдохнуть, Y — сесть; любое движение, прыжок, атака или полёт поднимают
+  for (const k of ['rest', 'sit']) if (I.pressed(k)) {
+    if (pl.restPose === k) pl.restPose = null;
+    else if (pl.onGround && !(pl.buff.fly > 0) && !pl.diving && !pl.treeClimb) { pl.restPose = k; if (k === 'rest' && !this.restHint) { this.restHint = true; this.ui.toast('Отдых: силы и здоровье восстанавливаются быстрее. Пошевелись, чтобы встать', 'info', 3); } }
+  }
+  if (pl.restPose && (mv.x || mv.y || I.pressed('jump') || I.pressed('attack') || pl.buff.fly > 0 || pl.diving || pl.treeClimb || pl.heldBy)) pl.restPose = null;
   if (pl.buff.fly > 0) { dir.y = (I.isDown('jump') ? 1 : 0) - (I.isDown('sneak') ? 1 : 0); pl.crouch = false; mul = 1; }
   else if (pl.diving) {
     // под водой: Пробел — вверх, C — вниз; вперёд — туда, куда смотрит камера

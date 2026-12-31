@@ -49,6 +49,10 @@ G.Motion = {
     } else if (st.legS) rig.legs.forEach((L, i) => { L.pivot.scale.y = st.legS[i]; });
     // ---------- лазание: лапы по очереди перехватывают ствол или скалу
     this.climb(rig, s, dt, st, A);
+    // ---------- бег (Shift): галоп у четвероногих, наклон вперёд у двуногих
+    this.run(rig, s, dt, st, A);
+    // ---------- отдых (T) и сидение (Y)
+    this.posture(rig, s, dt, st, A);
     // ---------- хромота: больная лапа почти не встаёт на землю
     this.limp(rig, s, dt, st, A);
     // ---------- суставы ног: колено и голеностоп
@@ -87,6 +91,70 @@ G.Motion = {
     b.rotation.z += Math.sin(ph) * 0.07 * K * (0.3 + mv);
     b.rotation.y += Math.sin(ph + 0.8) * 0.05 * K * mv;
     if (h) h.rotation.x += 0.5 * T * K - 0.15 * (1 - T) * K;   // по стволу тело вертикально — голова отогнута назад, смотрит вверх
+  },
+
+  // Галоп: передние лапы в паре, задние в паре со сдвигом — тело раскачивается нос-хвост,
+  // в фазе полёта все четыре подобраны, спина то сжимается, то вытягивается. Голова ниже, уши назад.
+  run(rig, s, dt, st, A) {
+    const want = s.sprint && !s.fly && !s.air && !s.swim && !s.climb && (s.move || 0) > 0.5 ? 1 : 0;
+    st.runK = (st.runK || 0) + (want - (st.runK || 0)) * (1 - Math.exp(-5 * dt));
+    const K = st.runK * (1 - A);
+    if (K < 0.01) { st.gp = null; return; }
+    const SM = G.STYLE_MOD[s.style] || {}, ph = (s.phase || 0) * (SM.freq || 1) * 0.85, H = rig.height || 1, g = rig.scaleG;
+    const biped = rig.body === 'biped' || rig.body === 'bird';
+    if (!st.gp) st.gp = new Map();
+    rig.legs.forEach(L => {
+      if (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) return;
+      const front = !biped && L.pivot.parent.position.z > st.zMid, left = L.pivot.parent.position.x < 0;
+      const gp = biped ? (left ? 0 : Math.PI) : front ? (left ? 0 : 0.35) : (left ? Math.PI * 0.95 : Math.PI * 1.2);
+      st.gp.set(L, gp);
+      const sw = Math.sin(ph + gp) * (biped ? 0.9 : 0.9) + (front ? -0.1 : 0.1);
+      L.pivot.rotation.x = L.pivot.rotation.x * (1 - K) + sw * K;
+    });
+    for (const a of rig.arms || []) if (!st.wingLimb.has(a.pivot)) a.pivot.rotation.x = a.pivot.rotation.x * (1 - K) + Math.sin(ph + (a.pivot.parent.position.x < 0 ? Math.PI : 0)) * 1.1 * K;
+    if (biped) { g.rotation.x += 0.22 * K; g.position.y += Math.abs(Math.sin(ph)) * 0.04 * H * K; }
+    else {
+      g.rotation.x += Math.sin(ph + 0.6) * 0.09 * K;                                   // качка нос-хвост
+      g.position.y += Math.max(0, Math.sin(ph + 1.9)) * 0.07 * H * K;                    // фаза полёта
+      g.scale.z *= 1 + Math.sin(ph + 2.4) * 0.05 * K;                                    // спина сжимается и вытягивается
+    }
+    if (rig.headG) rig.headG.rotation.x += (0.18 - Math.sin(ph + 0.6) * 0.1) * K;
+    for (const e of rig.ears || []) if (e.userData.type !== 'floppy') e.rotation.x -= 0.45 * K;
+    for (const tg of rig.tails || []) { tg.rotation.x = tg.rotation.x * (1 - K) + (-0.15 + Math.sin(ph) * 0.12) * K; tg.rotation.y *= 1 - 0.7 * K; }
+  },
+
+  // Отдых: ложится на живот, передние лапы вытянуты вперёд, задние подобраны, голова поднята, дышит медленно.
+  // Сидение: таз на земле, передние лапы прямые, грудь поднята, хвост лежит.
+  posture(rig, s, dt, st, A) {
+    const rest = s.posture === 'rest' && !s.fly && !s.air ? 1 : 0, sit = s.posture === 'sit' && !s.fly && !s.air ? 1 : 0;
+    st.restK = (st.restK || 0) + (rest - (st.restK || 0)) * (1 - Math.exp(-3.5 * dt));
+    st.sitK = (st.sitK || 0) + (sit - (st.sitK || 0)) * (1 - Math.exp(-3.5 * dt));
+    const R = st.restK * (1 - A), S = st.sitK * (1 - A);
+    if (R < 0.01 && S < 0.01) return;
+    const g = rig.scaleG, H = rig.height || 1, t = s.time || 0, biped = rig.body === 'biped' || rig.body === 'bird';
+    if (st.zHind == null) { const zs = rig.legs.map(L => L.pivot.parent.position.z); st.zHind = zs.length ? Math.min(...zs) : 0; st.legY = rig.legs.length ? Math.abs(rig.legs[0].pivot.parent.position.y) : 0.5; }
+    const sc = g.scale.y, br = Math.sin(t * 1.3) * 0.012;
+    rig.legs.forEach(L => {
+      if (L.insect || L.tentacle || st.wingLimb.has(L.pivot)) return;
+      const front = !biped && L.pivot.parent.position.z > st.zMid;
+      const tr = front ? -1.35 : biped ? -1.2 : -0.35;          // лёжа
+      const ts = front ? 0.5 : biped ? -1.0 : -0.45;           // сидя (с учётом наклона тела)
+      L.pivot.rotation.x = L.pivot.rotation.x * (1 - R - S) + tr * R + ts * S;
+    });
+    // лёжа: тело опускается почти до земли
+    g.position.y -= st.legY * sc * 0.62 * R;
+    g.rotation.x += -0.04 * R;
+    g.scale.y *= 1 + br * R;
+    // сидя: поворот вокруг таза — грудь вверх, таз остаётся у земли
+    if (S > 0.01 && !biped) {
+      const a = 0.5 * S, zH = st.zHind * g.scale.z;
+      g.rotation.x -= a;
+      g.position.y += -zH * Math.sin(a) * 0.7 - st.legY * sc * 0.45 * S;
+      g.position.z += zH - zH * Math.cos(a);
+    } else if (S > 0.01) g.position.y -= st.legY * sc * 0.55 * S;
+    if (rig.headG) rig.headG.rotation.x += -0.1 * R + 0.35 * S * (biped ? 0 : 1) + Math.sin(t * 0.4) * 0.03 * R;
+    for (const tg of rig.tails || []) { tg.rotation.x = tg.rotation.x * (1 - 0.8 * (R + S)) + 0.35 * (R + S) * 0.8; tg.rotation.y = tg.rotation.y * (1 - 0.6 * (R + S)) + 0.5 * R * 0.6; }
+    st.poseFlex = { R, S };
   },
 
   limp(rig, s, dt, st, A) {
@@ -158,7 +226,8 @@ G.Motion = {
       const J = st.jl[i]; if (!J || !J.ok) return;
       const front = !biped && L.pivot.parent.position.z > st.zMid;
       // вынос ноги вперёд: суставы сгибаются и лапа поднимается; на опоре нога в своей обычной форме
-      const c = Math.cos(ph + L.phase), lift = Math.max(0, -c) * Math.min(1, mv * 1.4);
+      const lp = st.gp && st.runK > 0.01 && st.gp.has(L) ? L.phase + (st.gp.get(L) - L.phase) * st.runK : L.phase;
+      const c = Math.cos(ph * (st.runK > 0.01 ? 1 - 0.15 * st.runK : 1) + lp), lift = Math.max(0, -c) * Math.min(1, mv * 1.4);
       J.js.forEach((j, n) => {
         const lower = n === J.js.length - 1 && n > 0;
         let ang;
@@ -181,6 +250,12 @@ G.Motion = {
           ang = ang * (1 - A) + air * A;
         }
         if (st.limpL === L && st.limpLift) ang += (j.d || 1) * (lower ? 0.9 : 0.45) * st.limpLift;   // больная лапа поджата
+        if (st.poseFlex && (st.poseFlex.R > 0.01 || st.poseFlex.S > 0.01)) {
+          const { R, S } = st.poseFlex, d = j.d || 1;
+          // лёжа: задние сложены полностью, передние почти прямые; сидя: задние сложены, передние прямые
+          const fr = front ? (lower ? 0.15 : 0.05) : (lower ? 1.7 : 1.35), fs = front ? 0 : (lower ? 1.05 : 1.25);
+          ang = ang * (1 - R - S) + d * (fr * R + fs * S);
+        }
         if (st.climbK > 0.01) ang = ang * (1 - st.climbK) + (j.d || 1) * (lower ? 0.85 : 0.55) * (0.5 + 0.5 * lift + 0.3 * (1 - mv)) * st.climbK;   // согнуты, цепляются
         j.a += (ang - j.a) * (1 - Math.exp(-14 * dt));
       });
